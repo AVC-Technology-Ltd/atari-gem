@@ -20,7 +20,6 @@
 #include "server.h"
 
 const struct desk_colour desk_colours[] = {
-	{"Green",  {0.133, 0.600, 0.200}},
 	{"Meadow", {0.184, 0.490, 0.357}},
 	{"Lagoon", {0.122, 0.435, 0.471}},
 	{"Slate",  {0.270, 0.314, 0.361}},
@@ -39,39 +38,6 @@ struct theme theme = {
 	.accent = {0.184, 0.490, 0.357},
 	.shadow = {0.0, 0.0, 0.0},
 };
-
-static const struct theme modern_theme = {
-	.ink = {0.106, 0.110, 0.122},
-	.paper = {0.988, 0.984, 0.976},
-	.muted = {0.420, 0.430, 0.450},
-	.stripe = {0.106, 0.110, 0.122},
-	.select = {0.106, 0.110, 0.122},
-	.accent = {0.184, 0.490, 0.357},
-	.shadow = {0.0, 0.0, 0.0},
-	.classic = false,
-};
-
-/* Classic: pure black on white, like a monochrome monitor. */
-static const struct theme classic_theme = {
-	.ink = {0.0, 0.0, 0.0},
-	.paper = {1.0, 1.0, 1.0},
-	.muted = {0.0, 0.0, 0.0},
-	.stripe = {0.0, 0.0, 0.0},
-	.select = {0.0, 0.0, 0.0},
-	.accent = {0.0, 0.0, 0.0},
-	.shadow = {0.0, 0.0, 0.0},
-	.classic = true,
-};
-
-void theme_apply(const struct config *cfg)
-{
-	theme = cfg->classic ? classic_theme : modern_theme;
-}
-
-int scrollbar_w(void)
-{
-	return theme.classic ? 18 : 12;
-}
 
 struct ui_buffer {
 	struct wlr_buffer base;
@@ -125,8 +91,6 @@ bool ui_canvas_begin(struct ui_canvas *c, int w, int h)
 	c->buffer = &ub->base;
 	c->surface = ub->surface;
 	c->cr = cairo_create(ub->surface);
-	if (theme.classic)
-		cairo_set_antialias(c->cr, CAIRO_ANTIALIAS_NONE);
 	c->w = w;
 	c->h = h;
 	return true;
@@ -152,25 +116,9 @@ static PangoLayout *layout_for(cairo_t *cr, const char *text, int size, bool bol
 {
 	PangoLayout *layout = pango_cairo_create_layout(cr);
 	PangoFontDescription *fd = pango_font_description_new();
-	if (theme.classic) {
-		/* A fixed-width face drawn without smoothing, for the chunky
-		 * feel of a bitmap system font. */
-		cairo_font_options_t *fo = cairo_font_options_create();
-		cairo_font_options_set_antialias(fo, CAIRO_ANTIALIAS_NONE);
-		cairo_font_options_set_hint_style(fo, CAIRO_HINT_STYLE_FULL);
-		cairo_font_options_set_hint_metrics(fo, CAIRO_HINT_METRICS_ON);
-		pango_cairo_context_set_font_options(pango_layout_get_context(layout), fo);
-		pango_layout_context_changed(layout);
-		cairo_font_options_destroy(fo);
-		pango_font_description_set_family(fd,
-			"DejaVu Sans Mono, Noto Sans Mono, Liberation Mono, monospace");
-		pango_font_description_set_absolute_size(fd, (size + 1) * PANGO_SCALE);
-		pango_font_description_set_weight(fd, bold ? PANGO_WEIGHT_BOLD : PANGO_WEIGHT_NORMAL);
-	} else {
-		pango_font_description_set_family(fd, "Inter, Noto Sans, DejaVu Sans, sans-serif");
-		pango_font_description_set_absolute_size(fd, size * PANGO_SCALE);
-		pango_font_description_set_weight(fd, bold ? PANGO_WEIGHT_SEMIBOLD : PANGO_WEIGHT_NORMAL);
-	}
+	pango_font_description_set_family(fd, "Inter, Noto Sans, DejaVu Sans, sans-serif");
+	pango_font_description_set_absolute_size(fd, size * PANGO_SCALE);
+	pango_font_description_set_weight(fd, bold ? PANGO_WEIGHT_SEMIBOLD : PANGO_WEIGHT_NORMAL);
 	pango_layout_set_font_description(layout, fd);
 	pango_font_description_free(fd);
 	pango_layout_set_text(layout, text, -1);
@@ -223,44 +171,11 @@ void ui_text_centered(cairo_t *cr, const char *text, double cx, double y,
 	g_object_unref(layout);
 }
 
-/* A one-pixel checkerboard of two colours: the classic 50% grey of a
- * monochrome screen. Drawn per pixel so it stays crisp. */
-void ui_dither(cairo_t *cr, double x, double y, double w, double h, struct rgb a,
-		struct rgb b)
-{
-	if (w <= 0 || h <= 0)
-		return;
-	cairo_surface_t *tile = cairo_image_surface_create(CAIRO_FORMAT_RGB24, 2, 2);
-	cairo_t *t = cairo_create(tile);
-	ui_set(t, a);
-	cairo_paint(t);
-	ui_set(t, b);
-	cairo_rectangle(t, 1, 0, 1, 1);
-	cairo_rectangle(t, 0, 1, 1, 1);
-	cairo_fill(t);
-	cairo_destroy(t);
-	cairo_pattern_t *pat = cairo_pattern_create_for_surface(tile);
-	cairo_pattern_set_extend(pat, CAIRO_EXTEND_REPEAT);
-	cairo_pattern_set_filter(pat, CAIRO_FILTER_NEAREST);
-	cairo_save(cr);
-	cairo_set_source(cr, pat);
-	cairo_rectangle(cr, x, y, w, h);
-	cairo_fill(cr);
-	cairo_restore(cr);
-	cairo_pattern_destroy(pat);
-	cairo_surface_destroy(tile);
-}
-
-/* Fine horizontal lines, our nod to GEM's patterned active title bar.
- * The classic look fills the space with a dither instead. */
+/* Fine horizontal lines, our nod to GEM's patterned active title bar. */
 void ui_stripes(cairo_t *cr, double x, double y, double w, double h)
 {
 	if (w <= 0)
 		return;
-	if (theme.classic) {
-		ui_dither(cr, x, y, w, h, theme.paper, theme.stripe);
-		return;
-	}
 	ui_set(cr, theme.stripe);
 	cairo_set_line_width(cr, 1);
 	for (double yy = y + 1.5; yy < y + h; yy += 3) {
@@ -277,12 +192,7 @@ void ui_label(cairo_t *cr, const char *text, double cx, double y, int max_w,
 	if (tw > max_w)
 		tw = max_w;
 	double pad = 4;
-	if (theme.classic && (selected || on_desk)) {
-		/* a plain box, inverted when selected */
-		ui_set(cr, selected ? theme.select : theme.paper);
-		cairo_rectangle(cr, round(cx - tw / 2.0 - pad), y, tw + pad * 2, 17);
-		cairo_fill(cr);
-	} else if (selected || on_desk) {
+	if (selected || on_desk) {
 		/* a pill behind the label: inverted when selected */
 		double bx = cx - tw / 2.0 - pad, bw = tw + pad * 2;
 		double r = 3;
@@ -309,10 +219,6 @@ void ui_label(cairo_t *cr, const char *text, double cx, double y, int max_w,
 
 static void rrect(cairo_t *cr, double x, double y, double w, double h, double r)
 {
-	if (theme.classic) {
-		cairo_rectangle(cr, x, y, w, h);
-		return;
-	}
 	cairo_new_sub_path(cr);
 	cairo_arc(cr, x + w - r, y + r, r, -M_PI / 2, 0);
 	cairo_arc(cr, x + w - r, y + h - r, r, 0, M_PI / 2);
@@ -543,8 +449,8 @@ void ui_icon(cairo_t *cr, enum fs_kind kind, double x, double y, double size,
 	cairo_translate(cr, x, y);
 	cairo_scale(cr, size / 48.0, size / 48.0);
 	cairo_set_line_width(cr, 2);
-	cairo_set_line_join(cr, theme.classic ? CAIRO_LINE_JOIN_MITER : CAIRO_LINE_JOIN_ROUND);
-	cairo_set_line_cap(cr, theme.classic ? CAIRO_LINE_CAP_SQUARE : CAIRO_LINE_CAP_ROUND);
+	cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+	cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
 	(void)ink;
 	switch (kind) {
 	case KIND_FOLDER: icon_folder(cr, fill, line, acc); break;

@@ -7,7 +7,6 @@
  * alert windows share one frame, stacking order and focus model.
  */
 #define _GNU_SOURCE
-#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -112,12 +111,10 @@ void gwin_redraw_frame(struct gwin *win)
 		return;
 	cairo_t *cr = c.cr;
 
-	/* hard drop shadow; the classic look has none, like GEM */
-	if (!theme.classic) {
-		cairo_set_source_rgba(cr, 0, 0, 0, win->active ? 0.35 : 0.2);
-		cairo_rectangle(cr, SHADOW, SHADOW, fb.width, fb.height);
-		cairo_fill(cr);
-	}
+	/* hard drop shadow */
+	cairo_set_source_rgba(cr, 0, 0, 0, win->active ? 0.35 : 0.2);
+	cairo_rectangle(cr, SHADOW, SHADOW, fb.width, fb.height);
+	cairo_fill(cr);
 
 	/* paper and outline */
 	ui_set(cr, theme.paper);
@@ -130,32 +127,6 @@ void gwin_redraw_frame(struct gwin *win)
 	cairo_move_to(cr, 0, FRAME_TOP - 0.5);
 	cairo_line_to(cr, fb.width, FRAME_TOP - 0.5);
 	cairo_stroke(cr);
-
-	/* classic: the whole active title bar is patterned, the gadgets sit
-	 * in cells divided off by lines, and the title is cut out in white */
-	if (theme.classic) {
-		if (win->active)
-			ui_dither(cr, BORDER, BORDER, fb.width - 2 * BORDER,
-				FRAME_TOP - BORDER - 1, theme.paper, theme.ink);
-		ui_set(cr, theme.ink);
-		cairo_set_line_width(cr, 1);
-		double cl = BORDER + 5 + 18 + 4 + 0.5;
-		double cr_ = fb.width - BORDER - 5 - 18 - 4 - 0.5;
-		cairo_move_to(cr, cl, 0);
-		cairo_line_to(cr, cl, FRAME_TOP);
-		if (win->type != GWIN_ALERT) {
-			cairo_move_to(cr, cr_, 0);
-			cairo_line_to(cr, cr_, FRAME_TOP);
-		}
-		cairo_stroke(cr);
-		/* white cells behind the gadgets */
-		ui_set(cr, theme.paper);
-		cairo_rectangle(cr, BORDER, BORDER, cl - 0.5 - BORDER, FRAME_TOP - BORDER - 1);
-		if (win->type != GWIN_ALERT)
-			cairo_rectangle(cr, cr_ + 0.5, BORDER, fb.width - BORDER - cr_ - 0.5,
-				FRAME_TOP - BORDER - 1);
-		cairo_fill(cr);
-	}
 
 	/* title bar: close box, title, full box */
 	double by = BORDER + (TITLE_H - 18) / 2.0;
@@ -173,12 +144,7 @@ void gwin_redraw_frame(struct gwin *win)
 	if (tw < 0)
 		tw = 0;
 	double tx = left + (avail - tw) / 2.0;
-	if (theme.classic) {
-		tx = round(tx);
-		ui_set(cr, theme.paper);
-		cairo_rectangle(cr, tx - 6, BORDER + 3, tw + 12, TITLE_H - 6);
-		cairo_fill(cr);
-	} else if (win->active) {
+	if (win->active) {
 		ui_stripes(cr, left, BORDER + 6, tx - 10 - left, TITLE_H - 12);
 		ui_stripes(cr, tx + tw + 10, BORDER + 6, right - (tx + tw + 10),
 			TITLE_H - 12);
@@ -188,19 +154,6 @@ void gwin_redraw_frame(struct gwin *win)
 
 	ui_canvas_end(&c, win->frame);
 	win->frame_dirty = false;
-}
-
-/* Redraw every window after the look changes. */
-void gwins_redraw_all(struct server *s)
-{
-	struct gwin *w;
-	wl_list_for_each(w, &s->windows, link) {
-		if (w->type == GWIN_FOLDER)
-			folder_redraw(w);
-		else if (w->type == GWIN_ALERT)
-			alert_redraw(w);
-		gwin_redraw_frame(w);
-	}
 }
 
 /* ---- creation / stacking ------------------------------------------------ */

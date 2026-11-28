@@ -20,8 +20,7 @@
 
 #include "server.h"
 
-#define SCROLLBAR_W scrollbar_w()
-#define ARROW_H 18         /* classic scroll arrow boxes */
+#define SCROLLBAR_W 12
 #define PAD 8
 
 static struct server *srv(struct gwin *w) { return w->server; }
@@ -49,18 +48,6 @@ static int content_height(struct gwin *w)
 static int view_height(struct gwin *w)
 {
 	return w->h - INFO_H;
-}
-
-/* The part of the scroll bar the thumb moves in. */
-static void scroll_track(struct gwin *w, int *y, int *h)
-{
-	if (theme.classic) {
-		*y = INFO_H + ARROW_H;
-		*h = w->h - INFO_H - SIZEBOX - 2 * ARROW_H - 1;
-	} else {
-		*y = INFO_H + 2;
-		*h = w->h - INFO_H - SIZEBOX - 4;
-	}
 }
 
 static void clamp_scroll(struct gwin *w)
@@ -209,79 +196,31 @@ void folder_redraw(struct gwin *w)
 	cairo_rectangle(cr, 0, INFO_H - 1, w->w, 1);
 	cairo_fill(cr);
 
-	/* scroll bar: a slim track and thumb, or in the classic look arrow
-	 * boxes at each end with a patterned track between */
+	/* scroll bar: a slim track and thumb */
 	int sx = w->w - SCROLLBAR_W;
 	ui_set(cr, w->active ? theme.ink : theme.muted);
 	cairo_rectangle(cr, sx, INFO_H, 1, w->h - INFO_H);
 	cairo_fill(cr);
-	int track_y, track_h;
-	scroll_track(w, &track_y, &track_h);
+	int track_y = INFO_H + 2, track_h = w->h - INFO_H - SIZEBOX - 4;
 	int ch = content_height(w), vh = view_height(w);
-	if (theme.classic) {
-		if (w->active)
-			ui_dither(cr, sx + 1, track_y, SCROLLBAR_W - 1, track_h,
-				theme.paper, theme.ink);
-		ui_set(cr, theme.ink);
-		cairo_rectangle(cr, sx, track_y - 1, SCROLLBAR_W, 1);
-		cairo_rectangle(cr, sx, track_y + track_h, SCROLLBAR_W, 1);
-		cairo_fill(cr);
-		double mx = sx + SCROLLBAR_W / 2.0 + 0.5;
-		double uy = INFO_H + ARROW_H / 2.0, dy = track_y + track_h + ARROW_H / 2.0 + 1;
-		cairo_move_to(cr, mx, uy - 4);
-		cairo_line_to(cr, mx + 5, uy + 2);
-		cairo_line_to(cr, mx - 5, uy + 2);
-		cairo_close_path(cr);
-		cairo_move_to(cr, mx, dy + 4);
-		cairo_line_to(cr, mx + 5, dy - 2);
-		cairo_line_to(cr, mx - 5, dy - 2);
-		cairo_close_path(cr);
-		cairo_fill(cr);
-	}
 	if (ch > vh && track_h > 20) {
 		int th = track_h * vh / ch;
 		if (th < 24)
 			th = 24;
 		int ty = track_y + (track_h - th) * f->scroll / (ch - vh);
-		if (theme.classic) {
-			ui_set(cr, theme.paper);
-			cairo_rectangle(cr, sx + 1, ty, SCROLLBAR_W - 1, th);
-			cairo_fill(cr);
-			ui_set(cr, theme.ink);
-			cairo_rectangle(cr, sx + 1, ty, SCROLLBAR_W - 1, 1);
-			cairo_rectangle(cr, sx + 1, ty + th - 1, SCROLLBAR_W - 1, 1);
-			cairo_fill(cr);
-		} else {
-			cairo_new_sub_path(cr);
-			double r = 3, x = sx + 3, ww = SCROLLBAR_W - 5;
-			cairo_arc(cr, x + ww - r, ty + r, r, -1.5708, 0);
-			cairo_arc(cr, x + ww - r, ty + th - r, r, 0, 1.5708);
-			cairo_arc(cr, x + r, ty + th - r, r, 1.5708, 3.1416);
-			cairo_arc(cr, x + r, ty + r, r, 3.1416, 4.7124);
-			cairo_close_path(cr);
-			ui_set(cr, w->active ? theme.ink : theme.muted);
-			cairo_fill(cr);
-		}
+		cairo_new_sub_path(cr);
+		double r = 3, x = sx + 3, ww = SCROLLBAR_W - 5;
+		cairo_arc(cr, x + ww - r, ty + r, r, -1.5708, 0);
+		cairo_arc(cr, x + ww - r, ty + th - r, r, 0, 1.5708);
+		cairo_arc(cr, x + r, ty + th - r, r, 1.5708, 3.1416);
+		cairo_arc(cr, x + r, ty + r, r, 3.1416, 4.7124);
+		cairo_close_path(cr);
+		ui_set(cr, w->active ? theme.ink : theme.muted);
+		cairo_fill(cr);
 	}
 
 	/* size box */
-	if (theme.classic) {
-		/* a box in the corner, with a smaller box inside */
-		int bw = SCROLLBAR_W, bx = w->w - bw, by = w->h - SIZEBOX;
-		ui_set(cr, theme.paper);
-		cairo_rectangle(cr, bx, by, bw, SIZEBOX);
-		cairo_fill(cr);
-		ui_set(cr, theme.ink);
-		cairo_set_line_width(cr, 1);
-		cairo_rectangle(cr, bx + 0.5, by + 0.5, bw - 1, SIZEBOX);
-		cairo_stroke(cr);
-		if (!w->maximized) {
-			cairo_rectangle(cr, bx + 4.5, by + 4.5, bw - 7, SIZEBOX - 7);
-			cairo_stroke(cr);
-			cairo_rectangle(cr, bx + 4.5, by + 4.5, 5, 5);
-			cairo_fill(cr);
-		}
-	} else if (!w->maximized) {
+	if (!w->maximized) {
 		int bx = w->w - SIZEBOX, by = w->h - SIZEBOX;
 		ui_set(cr, theme.paper);
 		cairo_rectangle(cr, bx, by, SIZEBOX, SIZEBOX);
@@ -584,17 +523,10 @@ void folder_button(struct gwin *w, double lx, double ly, bool pressed,
 		int vh = view_height(w);
 		int ch = content_height(w);
 		if (ch > vh) {
-			int track_y, track_h;
-			scroll_track(w, &track_y, &track_h);
-			int step = is_text_view(w) ? ROW_H : CELL_H;
-			int thumb_y = track_y + (track_h - track_h * vh / ch) * f->scroll /
+			int track_h = w->h - INFO_H - SIZEBOX - 4;
+			int thumb_y = INFO_H + 2 + (track_h - track_h * vh / ch) * f->scroll /
 				(ch - vh);
-			if (ly < track_y)
-				f->scroll -= step;          /* up arrow */
-			else if (ly >= track_y + track_h)
-				f->scroll += step;          /* down arrow */
-			else
-				f->scroll += ly < thumb_y ? -vh + 20 : vh - 20;
+			f->scroll += ly < thumb_y ? -vh + 20 : vh - 20;
 			folder_redraw(w);
 		}
 		return;

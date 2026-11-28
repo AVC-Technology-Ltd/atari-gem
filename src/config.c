@@ -7,7 +7,6 @@
  *
  *   desk_colour=Meadow
  *   hover_menus=true
- *   look=classic          (classic | modern)
  *   view=icons            (icons | text)
  *   sort=name             (name | date | size | type)
  *   terminal=foot
@@ -64,7 +63,6 @@ static void defaults(struct config *cfg)
 {
 	cfg->desk_colour = 0;
 	cfg->hover_menus = true;
-	cfg->classic = true;
 	cfg->view = VIEW_ICONS;
 	cfg->sort = SORT_NAME;
 	static const char *terms[] = {"foot", "lxterminal", "kgx", "gnome-terminal",
@@ -121,8 +119,6 @@ void config_load(struct config *cfg)
 					cfg->desk_colour = i;
 		} else if (strcmp(k, "hover_menus") == 0) {
 			cfg->hover_menus = parse_bool(v);
-		} else if (strcmp(k, "look") == 0) {
-			cfg->classic = strcasecmp(v, "modern") != 0;
 		} else if (strcmp(k, "view") == 0) {
 			cfg->view = strcasecmp(v, "text") == 0 ? VIEW_TEXT : VIEW_ICONS;
 		} else if (strcmp(k, "sort") == 0) {
@@ -186,7 +182,6 @@ void config_save(const struct config *cfg)
 	fprintf(f, "# GEM Desktop settings. Edit while logged out, or from a terminal.\n");
 	fprintf(f, "desk_colour=%s\n", desk_colours[cfg->desk_colour].name);
 	fprintf(f, "hover_menus=%s\n", cfg->hover_menus ? "true" : "false");
-	fprintf(f, "look=%s\n", cfg->classic ? "classic" : "modern");
 	fprintf(f, "view=%s\n", cfg->view == VIEW_TEXT ? "text" : "icons");
 	fprintf(f, "sort=%s\n", sort_names[cfg->sort]);
 	fprintf(f, "terminal=%s\n", cfg->terminal);
