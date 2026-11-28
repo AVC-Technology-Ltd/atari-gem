@@ -1,0 +1,691 @@
+/*
+ * Folder windows, drawn by the desktop itself as GEM did. Opening a folder
+ * shows it in the same window; the close box goes back up a level and
+ * closes the window once you are back where you started.
+ */
+#define _GNU_SOURCE
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <wlr/types/wlr_cursor.h>
+#include <wlr/types/wlr_keyboard.h>
+#include <wlr/types/wlr_scene.h>
+
+#include "server.h"
+
+#define SCROLLBAR_W 12
+#define PAD 8
+
+static struct server *srv(struct gwin *w) { return w->server; }
+
+static bool is_text_view(struct gwin *w)
+{
+	return srv(w)->cfg.view == VIEW_TEXT;
+}
+
+static int columns(struct gwin *w)
+{
+	int c = (w->w - PAD * 2 - SCROLLBAR_W) / CELL_W;
+	return c < 1 ? 1 : c;
+}
+
+static int content_height(struct gwin *w)
+{
+	struct folder_state *f = w->folder;
+	if (is_text_view(w))
+		return ROW_H + f->list.n * ROW_H + PAD;
+	int rows = (f->list.n + columns(w) - 1) / columns(w);
+	return rows * CELL_H + PAD * 2;
+}
+
+static int view_height(struct gwin *w)
+{
+	return w->h - INFO_H;
+}
+
+static void clamp_scroll(struct gwin *w)
+{
+	struct folder_state *f = w->folder;
+	int max = content_height(w) - view_height(w);
+	if (max < 0)
+		max = 0;
+	if (f->scroll > max)
+		f->scroll = max;
+	if (f->scroll < 0)
+		f->scroll = 0;
+}
+
+static struct wlr_box item_box(struct gwin *w, int i)
+{
+	struct folder_state *f = w->folder;
+	if (is_text_view(w))
+		return (struct wlr_box){0, INFO_H + ROW_H + i * ROW_H - f->scroll,
+			w->w - SCROLLBAR_W, ROW_H};
+	int cols = columns(w);
+	int used = cols * CELL_W;
+	int x0 = PAD + (w->w - PAD * 2 - SCROLLBAR_W - used) / 2;
+	return (struct wlr_box){x0 + (i % cols) * CELL_W,
+		INFO_H + PAD + (i / cols) * CELL_H - f->scroll, CELL_W, CELL_H};
+}
+
+/* the home folder shows as ~ */
+static void pretty_path(struct server *s, const char *path, char *out, size_t len)
+{
+	size_t n = strlen(s->home);
+	if (n > 1 && strncmp(path, s->home, n) == 0 && (path[n] == '/' || !path[n]))
+		snprintf(out, len, "~%s", path + n);
+	else
+		snprintf(out, len, "%s", path);
+}
+
+static void format_date(time_t t, char *buf, size_t len)
+{
+	struct tm tm;
+	localtime_r(&t, &tm);
+	strftime(buf, len, "%d %b %Y %H:%M", &tm);
+}
+
+void folder_redraw(struct gwin *w)
+{
+	struct folder_state *f = w->folder;
+	if (!f)
+		return;
+	clamp_scroll(w);
+	struct ui_canvas c;
+	if (!ui_canvas_begin(&c, w->w, w->h))
+		return;
+	cairo_t *cr = c.cr;
+	ui_set(cr, theme.paper);
+	cairo_paint(cr);
+
+	/* content */
+	cairo_save(cr);
+	cairo_rectangle(cr, 0, INFO_H, w->w, w->h - INFO_H);
+	cairo_clip(cr);
+	if (is_text_view(w)) {
+		int name_w = w->w - SCROLLBAR_W - 28 - 90 - 150 - 16;
+		if (name_w < 80)
+			name_w = 80;
+		for (int i = 0; i < f->list.n; i++) {
+			struct wlr_box b = item_box(w, i);
+			if (b.y + b.height < INFO_H || b.y > w->h)
+				continue;
+			struct fs_entry *e = &f->list.items[i];
+			bool sel = f->selected[i];
+			if (sel) {
+				ui_set(cr, theme.select);
+				cairo_rectangle(cr, 2, b.y, b.width - 4, b.height);
+				cairo_fill(cr);
+			}
+			struct rgb fg = sel ? theme.paper : theme.ink;
+			struct rgb dim = sel ? theme.paper : theme.muted;
+			ui_icon(cr, e->kind, 8, b.y + 3, 16, sel);
+			ui_text_ellipsized(cr, e->name, 30, b.y + 3, name_w, 12, false, fg);
+			char size[32] = "", date[48] = "";
+			if (!f->programs) {
+				if (!e->is_dir)
+					fs_human_size(e->size, size, sizeof(size));
+				format_date(e->mtime, date, sizeof(date));
+			}
+			int sw = ui_text_width(cr, size, 12, false);
+			ui_text(cr, size, 30 + name_w + 90 - sw, b.y + 3, 12, false, dim);
+			ui_text(cr, date, 30 + name_w + 106, b.y + 3, 12, false, dim);
+		}
+		/* column header, pinned */
+		ui_set(cr, theme.paper);
+		cairo_rectangle(cr, 0, INFO_H, w->w, ROW_H);
+		cairo_fill(cr);
+		ui_text(cr, "Name", 30, INFO_H + 4, 11, true, theme.muted);
+		if (!f->programs) {
+			ui_text(cr, "Size", 30 + name_w + 90 - 24, INFO_H + 4, 11, true,
+				theme.muted);
+			ui_text(cr, "Modified", 30 + name_w + 106, INFO_H + 4, 11, true,
+				theme.muted);
+		}
+		ui_set(cr, theme.muted);
+		cairo_rectangle(cr, 0, INFO_H + ROW_H - 1, w->w - SCROLLBAR_W, 1);
+		cairo_fill(cr);
+	} else {
+		for (int i = 0; i < f->list.n; i++) {
+			struct wlr_box b = item_box(w, i);
+			if (b.y + b.height < INFO_H || b.y > w->h)
+				continue;
+			struct fs_entry *e = &f->list.items[i];
+			bool sel = f->selected[i];
+			double ix = b.x + (CELL_W - ICON_PX) / 2.0;
+			ui_icon(cr, e->kind, ix, b.y + 2, ICON_PX, sel);
+			ui_label(cr, e->name, b.x + CELL_W / 2.0, b.y + ICON_PX + 5,
+				CELL_W - 6, sel, false);
+		}
+		if (f->list.n == 0)
+			ui_text_centered(cr, f->programs ? "No programs found" : "This folder is empty",
+				(w->w - SCROLLBAR_W) / 2.0, INFO_H + 40, w->w - 40, 13, false,
+				theme.muted);
+	}
+	cairo_restore(cr);
+
+	/* info line, as in GEM: how much is here */
+	ui_set(cr, theme.paper);
+	cairo_rectangle(cr, 0, 0, w->w, INFO_H);
+	cairo_fill(cr);
+	char info[1400], size[32], pretty[1024];
+	pretty_path(srv(w), f->path, pretty, sizeof(pretty));
+	int nsel = 0;
+	for (int i = 0; i < f->list.n; i++)
+		nsel += f->selected[i];
+	if (f->programs) {
+		snprintf(info, sizeof(info), "%d programs", f->list.n);
+	} else {
+		fs_human_size(f->list.total_size, size, sizeof(size));
+		if (nsel)
+			snprintf(info, sizeof(info), "%d of %d selected   ·   %s", nsel,
+				f->list.n, pretty);
+		else
+			snprintf(info, sizeof(info), "%d item%s, %s   ·   %s", f->list.n,
+				f->list.n == 1 ? "" : "s", size, pretty);
+	}
+	ui_text_ellipsized(cr, info, 8, 4, w->w - 16, 12, false, theme.muted);
+	ui_set(cr, w->active ? theme.ink : theme.muted);
+	cairo_rectangle(cr, 0, INFO_H - 1, w->w, 1);
+	cairo_fill(cr);
+
+	/* scroll bar: a slim track and thumb */
+	int sx = w->w - SCROLLBAR_W;
+	ui_set(cr, w->active ? theme.ink : theme.muted);
+	cairo_rectangle(cr, sx, INFO_H, 1, w->h - INFO_H);
+	cairo_fill(cr);
+	int track_y = INFO_H + 2, track_h = w->h - INFO_H - SIZEBOX - 4;
+	int ch = content_height(w), vh = view_height(w);
+	if (ch > vh && track_h > 20) {
+		int th = track_h * vh / ch;
+		if (th < 24)
+			th = 24;
+		int ty = track_y + (track_h - th) * f->scroll / (ch - vh);
+		cairo_new_sub_path(cr);
+		double r = 3, x = sx + 3, ww = SCROLLBAR_W - 5;
+		cairo_arc(cr, x + ww - r, ty + r, r, -1.5708, 0);
+		cairo_arc(cr, x + ww - r, ty + th - r, r, 0, 1.5708);
+		cairo_arc(cr, x + r, ty + th - r, r, 1.5708, 3.1416);
+		cairo_arc(cr, x + r, ty + r, r, 3.1416, 4.7124);
+		cairo_close_path(cr);
+		ui_set(cr, w->active ? theme.ink : theme.muted);
+		cairo_fill(cr);
+	}
+
+	/* size box */
+	if (!w->maximized) {
+		int bx = w->w - SIZEBOX, by = w->h - SIZEBOX;
+		ui_set(cr, theme.paper);
+		cairo_rectangle(cr, bx, by, SIZEBOX, SIZEBOX);
+		cairo_fill(cr);
+		ui_set(cr, w->active ? theme.ink : theme.muted);
+		cairo_set_line_width(cr, 1);
+		cairo_rectangle(cr, bx + 0.5, by + 0.5, SIZEBOX - 1, SIZEBOX);
+		cairo_stroke(cr);
+		for (int i = 0; i < 3; i++) {
+			cairo_move_to(cr, bx + 4 + i * 3, by + SIZEBOX - 2);
+			cairo_line_to(cr, bx + SIZEBOX - 2, by + 4 + i * 3);
+		}
+		cairo_stroke(cr);
+	}
+	ui_canvas_end(&c, w->body);
+}
+
+static void set_title_from_path(struct gwin *w)
+{
+	struct folder_state *f = w->folder;
+	struct server *s = srv(w);
+	const char *title;
+	if (f->programs)
+		title = "Programs";
+	else if (strcmp(f->path, s->home) == 0)
+		title = "Home";
+	else if (strcmp(f->path, "/") == 0)
+		title = "System";
+	else if (strstr(f->path, "/Trash/files") &&
+			strcmp(fs_basename(f->path), "files") == 0)
+		title = "Trash";
+	else
+		title = fs_basename(f->path);
+	gwin_set_title(w, title);
+}
+
+static void load(struct gwin *w, bool keep_selection)
+{
+	struct folder_state *f = w->folder;
+	struct server *s = srv(w);
+	char **keep = NULL;
+	int n_keep = 0;
+	if (keep_selection && f->selected) {
+		keep = calloc(f->list.n + 1, sizeof(char *));
+		for (int i = 0; keep && i < f->list.n; i++)
+			if (f->selected[i])
+				keep[n_keep++] = strdup(f->list.items[i].name);
+	}
+	fs_list_free(&f->list);
+	free(f->selected);
+	f->selected = NULL;
+	if (f->programs) {
+		fs_load_apps(&f->list, s->home);
+	} else {
+		fs_list_dir(f->path, &f->list, false);
+		fs_list_sort(&f->list, s->cfg.sort);
+		struct stat st;
+		f->mtime = stat(f->path, &st) == 0 ? st.st_mtime : 0;
+	}
+	f->selected = calloc(f->list.n + 1, sizeof(bool));
+	for (int k = 0; k < n_keep; k++) {
+		for (int i = 0; i < f->list.n; i++)
+			if (strcmp(f->list.items[i].name, keep[k]) == 0)
+				f->selected[i] = true;
+		free(keep[k]);
+	}
+	free(keep);
+}
+
+static struct gwin *new_folder_window(struct server *s, const char *path,
+		bool programs)
+{
+	struct gwin *w = gwin_create(s, GWIN_FOLDER, 520, 340, "");
+	if (!w)
+		return NULL;
+	w->folder = calloc(1, sizeof(*w->folder));
+	struct folder_state *f = w->folder;
+	snprintf(f->path, sizeof(f->path), "%s", path);
+	snprintf(f->root, sizeof(f->root), "%s", path);
+	f->programs = programs;
+	f->last_click_item = -1;
+	load(w, false);
+	set_title_from_path(w);
+	if (programs)
+		gwin_set_size(w, 560, 400);
+	gwin_place(s, w);
+	gwin_focus(w);
+	folder_redraw(w);
+	return w;
+}
+
+struct gwin *folder_open(struct server *s, const char *path, const char *title)
+{
+	(void)title;
+	/* GEM brings an existing window forward rather than opening twice */
+	struct gwin *w;
+	wl_list_for_each(w, &s->windows, link) {
+		if (w->type == GWIN_FOLDER && !w->folder->programs &&
+				strcmp(w->folder->path, path) == 0) {
+			gwin_focus(w);
+			return w;
+		}
+	}
+	return new_folder_window(s, path, false);
+}
+
+struct gwin *programs_open(struct server *s)
+{
+	struct gwin *w;
+	wl_list_for_each(w, &s->windows, link) {
+		if (w->type == GWIN_FOLDER && w->folder->programs) {
+			gwin_focus(w);
+			return w;
+		}
+	}
+	return new_folder_window(s, "", true);
+}
+
+void folder_free(struct gwin *w)
+{
+	fs_list_free(&w->folder->list);
+	free(w->folder->selected);
+	free(w->folder);
+	w->folder = NULL;
+}
+
+static void navigate(struct gwin *w, const char *path)
+{
+	struct folder_state *f = w->folder;
+	snprintf(f->path, sizeof(f->path), "%s", path);
+	f->scroll = 0;
+	f->last_click_item = -1;
+	load(w, false);
+	set_title_from_path(w);
+	folder_redraw(w);
+}
+
+void folder_go_up(struct gwin *w)
+{
+	struct folder_state *f = w->folder;
+	char parent[1024];
+	if (f->programs || strcmp(f->path, f->root) == 0 ||
+			!fs_parent(f->path, parent, sizeof(parent))) {
+		gwin_destroy(w);
+		return;
+	}
+	navigate(w, parent);
+}
+
+void folder_refresh(struct gwin *w, bool force)
+{
+	struct folder_state *f = w->folder;
+	if (!f || f->programs)
+		return;
+	struct stat st;
+	if (stat(f->path, &st) != 0) {
+		/* the folder went away (drive removed?): back up until it exists */
+		char parent[1024];
+		while (stat(f->path, &st) != 0 && fs_parent(f->path, parent, sizeof(parent)))
+			snprintf(f->path, sizeof(f->path), "%s", parent);
+		force = true;
+	}
+	if (!force && st.st_mtime == f->mtime)
+		return;
+	load(w, true);
+	set_title_from_path(w);
+	folder_redraw(w);
+}
+
+void folder_poll(struct server *s)
+{
+	struct gwin *w, *tmp;
+	wl_list_for_each_safe(w, tmp, &s->windows, link)
+		if (w->type == GWIN_FOLDER)
+			folder_refresh(w, false);
+}
+
+void folders_refresh_all(struct server *s)
+{
+	struct gwin *w;
+	wl_list_for_each(w, &s->windows, link) {
+		if (w->type != GWIN_FOLDER)
+			continue;
+		if (w->folder->programs) {
+			folder_redraw(w);
+			continue;
+		}
+		load(w, true);
+		folder_redraw(w);
+		gwin_redraw_frame(w);
+	}
+}
+
+int folder_item_at(struct gwin *w, double lx, double ly)
+{
+	struct folder_state *f = w->folder;
+	if (ly < INFO_H || lx >= w->w - SCROLLBAR_W)
+		return -1;
+	if (is_text_view(w) && ly < INFO_H + ROW_H)
+		return -1;
+	for (int i = 0; i < f->list.n; i++) {
+		struct wlr_box b = item_box(w, i);
+		if (!is_text_view(w)) {
+			/* icon plus label, not the whole cell */
+			b.x += 6;
+			b.width -= 12;
+			b.height -= 8;
+		}
+		if (lx >= b.x && lx < b.x + b.width && ly >= b.y && ly < b.y + b.height)
+			return i;
+	}
+	return -1;
+}
+
+int folder_selection(struct gwin *w, char ***paths)
+{
+	struct folder_state *f = w->folder;
+	int n = 0;
+	*paths = calloc(f->list.n + 1, sizeof(char *));
+	for (int i = 0; i < f->list.n; i++)
+		if (f->selected[i])
+			(*paths)[n++] = strdup(f->list.items[i].path);
+	return n;
+}
+
+void open_path(struct server *s, const char *path, enum fs_kind kind)
+{
+	size_t n = strlen(path);
+	if (n > 8 && strcmp(path + n - 8, ".desktop") == 0) {
+		struct fs_entry app;
+		if (fs_parse_desktop_file(path, &app)) {
+			char cmd[2048];
+			if (app.terminal)
+				snprintf(cmd, sizeof(cmd), "%s -e %s", s->cfg.terminal, app.exec);
+			else
+				snprintf(cmd, sizeof(cmd), "%s", app.exec);
+			spawn(cmd);
+			free(app.name);
+			free(app.path);
+			free(app.exec);
+			return;
+		}
+	}
+	if (kind == KIND_APP && access(path, X_OK) == 0) {
+		char *argv[] = {(char *)path, NULL};
+		spawn_argv(argv);
+		return;
+	}
+	char *argv[] = {"xdg-open", (char *)path, NULL};
+	spawn_argv(argv);
+}
+
+static void open_item(struct gwin *w, int i)
+{
+	struct folder_state *f = w->folder;
+	struct server *s = srv(w);
+	if (i < 0 || i >= f->list.n)
+		return;
+	struct fs_entry *e = &f->list.items[i];
+	if (f->programs) {
+		char cmd[2048];
+		if (e->terminal)
+			snprintf(cmd, sizeof(cmd), "%s -e %s", s->cfg.terminal, e->exec);
+		else
+			snprintf(cmd, sizeof(cmd), "%s", e->exec);
+		spawn(cmd);
+		return;
+	}
+	if (e->is_dir) {
+		char path[1024];
+		snprintf(path, sizeof(path), "%s", e->path);
+		navigate(w, path);
+		return;
+	}
+	open_path(s, e->path, e->kind);
+}
+
+void folder_open_selected(struct gwin *w)
+{
+	struct folder_state *f = w->folder;
+	for (int i = 0; i < f->list.n; i++) {
+		if (f->selected[i]) {
+			bool dir = f->list.items[i].is_dir;
+			open_item(w, i);
+			if (dir)
+				return;  /* the list has been replaced */
+		}
+	}
+}
+
+void folder_button(struct gwin *w, double lx, double ly, bool pressed,
+		uint32_t time, uint32_t modifiers)
+{
+	struct folder_state *f = w->folder;
+	struct server *s = srv(w);
+	if (!pressed)
+		return;
+	/* click in the scroll bar track pages up or down */
+	if (lx >= w->w - SCROLLBAR_W && ly >= INFO_H && ly < w->h - SIZEBOX) {
+		int vh = view_height(w);
+		int ch = content_height(w);
+		if (ch > vh) {
+			int track_h = w->h - INFO_H - SIZEBOX - 4;
+			int thumb_y = INFO_H + 2 + (track_h - track_h * vh / ch) * f->scroll /
+				(ch - vh);
+			f->scroll += ly < thumb_y ? -vh + 20 : vh - 20;
+			folder_redraw(w);
+		}
+		return;
+	}
+	int i = folder_item_at(w, lx, ly);
+	bool additive = modifiers & (WLR_MODIFIER_CTRL | WLR_MODIFIER_SHIFT);
+	if (i < 0) {
+		if (!additive)
+			memset(f->selected, 0, f->list.n * sizeof(bool));
+		f->last_click_item = -1;
+		folder_redraw(w);
+		return;
+	}
+	bool dbl = f->last_click_item == i && time - f->last_click_time < 450;
+	f->last_click_item = i;
+	f->last_click_time = time;
+	if (dbl) {
+		f->last_click_item = -1;
+		open_item(w, i);
+		return;
+	}
+	if (additive) {
+		f->selected[i] = !f->selected[i];
+	} else if (!f->selected[i]) {
+		memset(f->selected, 0, f->list.n * sizeof(bool));
+		f->selected[i] = true;
+	}
+	folder_redraw(w);
+	if (f->selected[i] && !f->programs)
+		drag_begin_files(s, w, s->cursor->x, s->cursor->y);
+}
+
+void folder_scroll(struct gwin *w, double delta)
+{
+	w->folder->scroll += (int)(delta * 4);
+	folder_redraw(w);
+}
+
+static void select_only(struct gwin *w, int i)
+{
+	struct folder_state *f = w->folder;
+	if (f->list.n == 0)
+		return;
+	if (i < 0)
+		i = 0;
+	if (i >= f->list.n)
+		i = f->list.n - 1;
+	memset(f->selected, 0, f->list.n * sizeof(bool));
+	f->selected[i] = true;
+	/* keep it in view */
+	struct wlr_box b = item_box(w, i);
+	int top = INFO_H + (is_text_view(w) ? ROW_H : 0);
+	if (b.y < top)
+		f->scroll -= top - b.y;
+	else if (b.y + b.height > w->h)
+		f->scroll += b.y + b.height - w->h;
+	folder_redraw(w);
+}
+
+bool folder_key(struct gwin *w, xkb_keysym_t sym, uint32_t modifiers)
+{
+	struct folder_state *f = w->folder;
+	int cur = -1;
+	for (int i = 0; i < f->list.n; i++) {
+		if (f->selected[i]) {
+			cur = i;
+			break;
+		}
+	}
+	int step = is_text_view(w) ? 1 : columns(w);
+	switch (sym) {
+	case XKB_KEY_Return:
+	case XKB_KEY_KP_Enter:
+		folder_open_selected(w);
+		return true;
+	case XKB_KEY_BackSpace:
+		folder_go_up(w);
+		return true;
+	case XKB_KEY_Delete:
+		run_command(srv(w), CMD_TRASH, 0);
+		return true;
+	case XKB_KEY_Right:
+		select_only(w, cur + 1);
+		return true;
+	case XKB_KEY_Left:
+		select_only(w, cur < 0 ? 0 : cur - 1);
+		return true;
+	case XKB_KEY_Down:
+		select_only(w, cur < 0 ? 0 : cur + step);
+		return true;
+	case XKB_KEY_Up:
+		select_only(w, cur < 0 ? 0 : cur - step);
+		return true;
+	case XKB_KEY_Home:
+		select_only(w, 0);
+		return true;
+	case XKB_KEY_End:
+		select_only(w, f->list.n - 1);
+		return true;
+	case XKB_KEY_a:
+	case XKB_KEY_A:
+		if (modifiers & WLR_MODIFIER_CTRL) {
+			for (int i = 0; i < f->list.n; i++)
+				f->selected[i] = true;
+			folder_redraw(w);
+			return true;
+		}
+		return false;
+	default:
+		return false;
+	}
+}
+
+void folder_new_folder(struct gwin *w)
+{
+	struct folder_state *f = w->folder;
+	char made[512];
+	int r = fs_make_folder(f->path, made, sizeof(made));
+	if (r != 0) {
+		alert_show(srv(w), '!', "New Folder",
+			"The folder could not be made here.\nYou may not have permission.",
+			"OK", ALERT_NONE);
+		return;
+	}
+	load(w, false);
+	for (int i = 0; i < f->list.n; i++) {
+		if (strcmp(f->list.items[i].name, made) == 0) {
+			select_only(w, i);
+			break;
+		}
+	}
+	folder_redraw(w);
+}
+
+void folder_info(struct gwin *w)
+{
+	struct folder_state *f = w->folder;
+	for (int i = 0; i < f->list.n; i++) {
+		if (!f->selected[i])
+			continue;
+		struct fs_entry *e = &f->list.items[i];
+		char text[2048], size[32], date[48], pretty[1024];
+		pretty_path(srv(w), f->path, pretty, sizeof(pretty));
+		if (f->programs) {
+			snprintf(text, sizeof(text), "%s\nKind: Program\nCommand: %s\nFile: %s",
+				e->name, e->exec, e->path);
+		} else {
+			fs_human_size(e->size, size, sizeof(size));
+			format_date(e->mtime, date, sizeof(date));
+			if (e->is_dir) {
+				struct fs_list l;
+				int n = fs_list_dir(e->path, &l, false) == 0 ? l.n : 0;
+				fs_list_free(&l);
+				snprintf(text, sizeof(text),
+					"%s\nKind: Folder\nContains: %d item%s\nModified: %s\nLocation: %s",
+					e->name, n, n == 1 ? "" : "s", date, pretty);
+			} else {
+				snprintf(text, sizeof(text),
+					"%s\nKind: %s\nSize: %s\nModified: %s\nLocation: %s",
+					e->name, fs_kind_name(e->kind), size, date, pretty);
+			}
+		}
+		alert_show(srv(w), 'i', "Info", text, "OK", ALERT_NONE);
+		return;
+	}
+}

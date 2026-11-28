@@ -1,0 +1,28 @@
+#!/bin/sh
+# Starts GEM Desktop from a display manager (or a text console).
+# Settings such as the keyboard layout come from the usual XKB variables,
+# e.g. XKB_DEFAULT_LAYOUT=gb, which can go in ~/.config/gemdesk/environment.
+
+if [ -f "$HOME/.config/gemdesk/environment" ]; then
+	set -a
+	. "$HOME/.config/gemdesk/environment"
+	set +a
+fi
+
+# Raspberry Pi OS sets the keyboard layout in /etc/default/keyboard.
+if [ -z "$XKB_DEFAULT_LAYOUT" ] && [ -f /etc/default/keyboard ]; then
+	. /etc/default/keyboard
+	export XKB_DEFAULT_LAYOUT="$XKBLAYOUT" XKB_DEFAULT_MODEL="$XKBMODEL"
+	export XKB_DEFAULT_VARIANT="$XKBVARIANT" XKB_DEFAULT_OPTIONS="$XKBOPTIONS"
+fi
+
+export XDG_CURRENT_DESKTOP=GEM
+export XDG_SESSION_DESKTOP=gemdesk
+export MOZ_ENABLE_WAYLAND=1
+export QT_QPA_PLATFORM=wayland
+export GDK_BACKEND=wayland
+
+if [ -x "$HOME/.config/gemdesk/autostart" ]; then
+	exec gemdesk -s "$HOME/.config/gemdesk/autostart" "$@"
+fi
+exec gemdesk "$@"

@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=GEM Desktop
+Comment=A desktop in the spirit of GEM, as its own Wayland compositor
+Exec=gemdesk-session
+Type=Application
+DesktopNames=GEM
