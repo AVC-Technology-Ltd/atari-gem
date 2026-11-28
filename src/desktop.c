@@ -1,4 +1,8 @@
 /*
+ * Copyright (c) 2026 AVC Technology Ltd
+ * SPDX-License-Identifier: MIT
+ */
+/*
  * The desk: a coloured background with drive, home, programs and trash
  * icons. Icons can be dragged around and are opened with a double click.
  */

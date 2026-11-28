@@ -1,3 +1,7 @@
+/*
+ * Copyright (c) 2026 AVC Technology Ltd
+ * SPDX-License-Identifier: MIT
+ */
 #define _GNU_SOURCE
 /*
  * Drawing: cairo-backed wlr_buffers, text, and the desktop pictograms.

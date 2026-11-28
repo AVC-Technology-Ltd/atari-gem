@@ -1,4 +1,8 @@
 /*
+ * Copyright (c) 2026 AVC Technology Ltd
+ * SPDX-License-Identifier: MIT
+ */
+/*
  * Small shims so GEM Desktop builds against wlroots 0.17 (Ubuntu 24.04,
  * used for development) and 0.18 (Debian / Raspberry Pi OS Trixie, the
  * real target).

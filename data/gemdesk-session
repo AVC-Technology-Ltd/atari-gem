@@ -1,4 +1,6 @@
 #!/bin/sh
+# Copyright (c) 2026 AVC Technology Ltd
+# SPDX-License-Identifier: MIT
 # Starts GEM Desktop from a display manager (or a text console).
 # Settings such as the keyboard layout come from the usual XKB variables,
 # e.g. XKB_DEFAULT_LAYOUT=gb, which can go in ~/.config/gemdesk/environment.

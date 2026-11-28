@@ -1,4 +1,8 @@
 /*
+ * Copyright (c) 2026 AVC Technology Ltd
+ * SPDX-License-Identifier: MIT
+ */
+/*
  * File system helpers for GEM Desktop. Nothing here touches Wayland, so it
  * can be unit tested on its own.
  */

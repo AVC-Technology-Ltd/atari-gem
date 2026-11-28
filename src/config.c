@@ -1,4 +1,8 @@
 /*
+ * Copyright (c) 2026 AVC Technology Ltd
+ * SPDX-License-Identifier: MIT
+ */
+/*
  * ~/.config/gemdesk/gemdesk.conf, a plain key=value file:
  *
  *   desk_colour=Meadow

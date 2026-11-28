@@ -1,4 +1,8 @@
 /*
+ * Copyright (c) 2026 AVC Technology Ltd
+ * SPDX-License-Identifier: MIT
+ */
+/*
  * Dragging icons: desktop icons move around the desk; files dragged out of
  * a folder window go to another folder, a drive, or the trash.
  */

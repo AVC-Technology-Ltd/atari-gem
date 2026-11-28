@@ -1,3 +1,7 @@
+/*
+ * Copyright (c) 2026 AVC Technology Ltd
+ * SPDX-License-Identifier: MIT
+ */
 /* Unit tests for the file system helpers. Run with: meson test -C build */
 #define _GNU_SOURCE
 #include <stdio.h>

@@ -1,4 +1,8 @@
 /*
+ * Copyright (c) 2026 AVC Technology Ltd
+ * SPDX-License-Identifier: MIT
+ */
+/*
  * Folder windows, drawn by the desktop itself as GEM did. Opening a folder
  * shows it in the same window; the close box goes back up a level and
  * closes the window once you are back where you started.

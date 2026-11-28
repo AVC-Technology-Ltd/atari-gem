@@ -1,4 +1,8 @@
 /*
+ * Copyright (c) 2026 AVC Technology Ltd
+ * SPDX-License-Identifier: MIT
+ */
+/*
  * Alert boxes: an icon, a few lines of text and up to three buttons, the
  * default one drawn with a heavier outline as GEM's form_alert did.
  */
