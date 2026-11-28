@@ -41,6 +41,16 @@ git clone https://github.com/AVC-Technology-Ltd/atari-gem.git
 cd atari-gem
 ```
 
+While the repository is private, `git clone` stops at "Cloning into…"
+waiting for a login. Log in with the GitHub command line tool instead:
+
+```sh
+sudo apt install -y gh
+gh auth login          # choose GitHub.com, HTTPS, log in with a web browser
+gh repo clone AVC-Technology-Ltd/atari-gem ~/atari-gem
+cd ~/atari-gem
+```
+
 ### Step 3: build it
 
 ```sh
@@ -125,10 +135,18 @@ Follow [section 1](#1-in-a-window-on-a-linux-pc) from step 1. Inside a
 virtual machine, `tools/run-in-window.sh` draws in software automatically, so
 no 3D support is needed.
 
-**Windows without a virtual machine (untested):** Windows 11 can run Ubuntu
-directly through WSL. Run `wsl --install -d Ubuntu-24.04` in PowerShell,
-open Ubuntu from the Start menu, and follow section 1. WSL's built-in X11
-support should show the window, but this hasn't been tried yet.
+**Windows without a virtual machine (tested):** Windows 10 or 11 can run
+Ubuntu directly through WSL, and WSL's built-in window support (WSLg) shows
+GEM Desktop as a window.
+
+1. In PowerShell, run `wsl --install -d Ubuntu-24.04` (skip this if
+   `wsl -l -v` already lists Ubuntu-24.04), and restart if asked.
+2. Open **Ubuntu 24.04** from the Start menu and follow section 1, steps 1 to 4.
+
+WSL shuts Ubuntu down when nothing is running in it, so keep the Ubuntu
+window open while GEM Desktop runs. Double-clicking videos or web pages does
+nothing until you install apps for them inside Ubuntu (for example
+`sudo apt install -y mpv firefox`).
 
 ---
 
