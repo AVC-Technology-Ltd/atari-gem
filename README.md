@@ -56,7 +56,8 @@ Ctrl+W closes.
 
 ## Build and install on Raspberry Pi OS
 
-Raspberry Pi OS Trixie (Debian 13), 64-bit, on a Pi 4 or Pi 5:
+Raspberry Pi OS Trixie (Debian 13), 64-bit, on a Pi 4 or Pi 5
+(step by step: [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md)):
 
 ```sh
 sudo apt install build-essential meson ninja-build pkg-config \
@@ -70,18 +71,12 @@ sudo ninja -C build install
 
 wlroots 0.17 (Ubuntu 24.04, Bookworm backports) also builds, for development.
 
-### Try it without logging out
+### Try it without a Pi, or without logging out
 
-From a terminal on the normal Pi desktop, run:
-
-```sh
-./build/gemdesk
-```
-
-It opens as a window inside your current desktop, and apps you start from it
-(`WAYLAND_DISPLAY` is set for them) appear inside it. (Unconfirmed: on the
-development machine, wlroots 0.17.1's nested backend stalled at start-up while
-waiting for its window, so check this on the Pi.)
+`tools/run-in-window.sh` runs GEM Desktop as a window on any Linux desktop
+(tested on Ubuntu 24.04), with a terminal open inside it. See
+[docs/GETTING-STARTED.md](docs/GETTING-STARTED.md) for step-by-step
+instructions, including a virtual machine on Windows or a Mac.
 
 ### Use it as your desktop
 
