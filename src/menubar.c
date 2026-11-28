@@ -119,6 +119,7 @@ static void build(struct server *s, int index)
 		sep(m);
 		item(m, "Menus Open on Touch", NULL, CMD_HOVER_MENUS, 0, true,
 			s->cfg.hover_menus);
+		item(m, "Classic Look", NULL, CMD_CLASSIC_LOOK, 0, true, s->cfg.classic);
 		item(m, "Tidy Desktop", NULL, CMD_TIDY_DESKTOP, 0, true, false);
 		break;
 	}
@@ -138,7 +139,10 @@ static void draw_mark(cairo_t *cr, double x, double y, bool inverted)
 	cairo_line_to(cr, 7, 13);
 	cairo_line_to(cr, 0, 4);
 	cairo_close_path(cr);
-	ui_set(cr, theme.accent);
+	if (theme.classic)
+		ui_set(cr, inverted ? theme.ink : theme.paper);
+	else
+		ui_set(cr, theme.accent);
 	cairo_fill_preserve(cr);
 	ui_set(cr, ink);
 	cairo_stroke(cr);
@@ -257,8 +261,14 @@ static void draw_dropdown(struct server *s)
 	if (!ui_canvas_begin(&c, w + SHADOW, h + SHADOW))
 		return;
 	cairo_t *cr = c.cr;
-	cairo_set_source_rgba(cr, 0, 0, 0, 0.35);
-	cairo_rectangle(cr, SHADOW, SHADOW, w, h);
+	if (theme.classic) {
+		/* a thin solid shadow, right and below */
+		ui_set(cr, theme.ink);
+		cairo_rectangle(cr, 2, 2, w, h);
+	} else {
+		cairo_set_source_rgba(cr, 0, 0, 0, 0.35);
+		cairo_rectangle(cr, SHADOW, SHADOW, w, h);
+	}
 	cairo_fill(cr);
 	ui_set(cr, theme.paper);
 	cairo_rectangle(cr, 0, 0, w, h);
@@ -286,7 +296,10 @@ static void draw_dropdown(struct server *s)
 		bool hot = i == s->hot_item && it->enabled;
 		if (hot) {
 			ui_set(cr, theme.select);
-			cairo_rectangle(cr, 3, y, w - 6, ITEM_H);
+			if (theme.classic)
+				cairo_rectangle(cr, 1, y, w - 2, ITEM_H);
+			else
+				cairo_rectangle(cr, 3, y, w - 6, ITEM_H);
 			cairo_fill(cr);
 		}
 		struct rgb fg = !it->enabled ? theme.muted : hot ? theme.paper : theme.ink;
@@ -578,6 +591,15 @@ void run_command(struct server *s, enum menu_cmd cmd, int arg)
 	case CMD_HOVER_MENUS:
 		s->cfg.hover_menus = !s->cfg.hover_menus;
 		config_save(&s->cfg);
+		break;
+	case CMD_CLASSIC_LOOK:
+		s->cfg.classic = !s->cfg.classic;
+		config_save(&s->cfg);
+		theme_apply(&s->cfg);
+		desktop_redraw(s);
+		menubar_redraw(s);
+		folders_refresh_all(s);
+		gwins_redraw_all(s);
 		break;
 	case CMD_TIDY_DESKTOP:
 		desktop_tidy(s);

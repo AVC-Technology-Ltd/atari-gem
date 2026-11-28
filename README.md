@@ -8,12 +8,23 @@ bar, the desk with its drive icons, folder windows, alert boxes and the frames
 around every application window, and runs ordinary Wayland apps such as
 Chromium, Firefox, foot and LibreOffice.
 
-The look is a modern take, not a copy: crisp outlines, a coloured desk, striped
-title bars and inverted selections, drawn from scratch. No Atari or DRI
-artwork, fonts or other assets are used.
+It has two looks, switched with **Options > Classic Look**:
+
+- **Classic** (the default) is close to the GEM of the 1980s: black and white
+  windows with patterned title bars and scroll bars, a fixed-width font drawn
+  without smoothing, square gadgets and a green desk.
+- **Modern** keeps the same layout with smooth text, softer colours, striped
+  title bars and drop shadows.
+
+Both are drawn from scratch. No Atari or DRI artwork, fonts or other assets
+are used; the classic look uses the freely licensed DejaVu Sans Mono font.
 
 ![Menus](docs/screenshots/menus.png)
 ![Windows](docs/screenshots/windows.png)
+
+The modern look:
+
+![Modern look](docs/screenshots/modern.png)
 
 ## What works in this first version
 
@@ -38,7 +49,8 @@ artwork, fonts or other assets are used.
   full box. Move by the title bar or Alt+drag, resize from any edge,
   double-click the title to fill the screen. Full-screen apps work.
 - **Alerts** for confirmations, with a heavier outline on the default button.
-- **Desk colours**: Meadow, Lagoon, Slate, Plum, Ember and Paper.
+- **Desk colours**: Green, Meadow, Lagoon, Slate, Plum, Ember and Paper.
+- **Two looks**: Classic and Modern (Options menu).
 
 ### Keys
 
@@ -99,6 +111,7 @@ menus. You can also edit it, for example to change the desk accessories:
 
 ```ini
 desk_colour=Lagoon
+look=classic
 hover_menus=true
 view=icons
 sort=name

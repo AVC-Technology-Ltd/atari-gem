@@ -58,6 +58,7 @@ struct theme {
 	struct rgb select;    /* selection (GEM inverts; we use ink) */
 	struct rgb accent;    /* icon detail colour */
 	struct rgb shadow;
+	bool classic;         /* 1-bit look closer to the original GEM */
 };
 
 extern struct theme theme;
@@ -82,6 +83,7 @@ enum view_mode { VIEW_ICONS, VIEW_TEXT };
 struct config {
 	int desk_colour;
 	bool hover_menus;
+	bool classic;
 	enum view_mode view;
 	enum sort_key sort;
 	struct accessory accessories[MAX_ACCESSORIES];
@@ -226,6 +228,7 @@ enum menu_cmd {
 	CMD_DESK_COLOUR,      /* + index in arg */
 	CMD_HOVER_MENUS,
 	CMD_TIDY_DESKTOP,
+	CMD_CLASSIC_LOOK,
 };
 
 struct menu_item {
@@ -376,6 +379,7 @@ void gwin_toggle_maximize(struct gwin *win);
 void gwin_close(struct gwin *win);
 void gwin_begin_grab(struct gwin *win, enum grab_mode mode, uint32_t edges);
 void gwin_redraw_frame(struct gwin *win);
+void gwins_redraw_all(struct server *s);
 void gwin_set_title(struct gwin *win, const char *title);
 void gwin_place(struct server *s, struct gwin *win);
 struct wlr_box gwin_frame_box(struct gwin *win);
@@ -406,6 +410,10 @@ void ui_icon(cairo_t *cr, enum fs_kind kind, double x, double y, double size,
 void ui_label(cairo_t *cr, const char *text, double cx, double y, int max_w,
 	bool selected, bool on_desk);
 void ui_stripes(cairo_t *cr, double x, double y, double w, double h);
+void ui_dither(cairo_t *cr, double x, double y, double w, double h, struct rgb a,
+	struct rgb b);
+void theme_apply(const struct config *cfg);
+int scrollbar_w(void);
 
 /* desktop.c */
 void desktop_init(struct server *s);

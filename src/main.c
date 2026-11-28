@@ -102,6 +102,7 @@ int main(int argc, char *argv[])
 	const char *home = getenv("HOME");
 	snprintf(s.home, sizeof(s.home), "%s", home ? home : "/");
 	config_load(&s.cfg);
+	theme_apply(&s.cfg);
 	s.open_menu = -1;
 	s.hot_item = -1;
 	s.desk_last_click = -1;

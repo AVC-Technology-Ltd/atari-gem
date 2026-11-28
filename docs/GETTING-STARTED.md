@@ -80,7 +80,8 @@ Things to try:
 - Drag a file onto **Trash**. Its icon fills up, and **File > Empty Trash**
   empties it.
 - Type `foot` or `firefox` in the terminal to open more apps inside GEM.
-- **Options** changes the desk colour.
+- **Options** changes the desk colour, and **Classic Look** switches between
+  the black and white classic style and a smoother modern one.
 
 To stop it, close the window or press **Ctrl+Alt+Backspace** inside it.
 

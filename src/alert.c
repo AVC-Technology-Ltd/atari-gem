@@ -84,7 +84,7 @@ void alert_redraw(struct gwin *w)
 	for (int i = 0; i < a->n_buttons; i++) {
 		struct wlr_box b = a->button_box[i];
 		bool pressed = a->pressed == i;
-		double r = 5;
+		double r = theme.classic ? 0.01 : 5;
 		cairo_new_sub_path(cr);
 		cairo_arc(cr, b.x + b.width - r, b.y + r, r, -M_PI / 2, 0);
 		cairo_arc(cr, b.x + b.width - r, b.y + b.height - r, r, 0, M_PI / 2);
@@ -94,7 +94,8 @@ void alert_redraw(struct gwin *w)
 		ui_set(cr, pressed ? theme.ink : theme.paper);
 		cairo_fill_preserve(cr);
 		ui_set(cr, theme.ink);
-		cairo_set_line_width(cr, i == a->default_button ? 2.5 : 1);
+		cairo_set_line_width(cr, i == a->default_button ?
+			(theme.classic ? 3 : 2.5) : 1);
 		cairo_stroke(cr);
 		int tw = ui_text_width(cr, a->buttons[i], 13, true);
 		ui_text(cr, a->buttons[i], b.x + (b.width - tw) / 2.0, b.y + 6, 13, true,

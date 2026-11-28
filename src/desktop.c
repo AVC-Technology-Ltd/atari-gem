@@ -152,8 +152,9 @@ void desktop_init(struct server *s)
 void desktop_redraw(struct server *s)
 {
 	struct rgb dc = desk_colours[s->cfg.desk_colour].rgb;
-	theme.accent = s->cfg.desk_colour == n_desk_colours - 1 ?
-		(struct rgb){0.30, 0.32, 0.36} : dc;
+	if (!theme.classic)
+		theme.accent = s->cfg.desk_colour == n_desk_colours - 1 ?
+			(struct rgb){0.30, 0.32, 0.36} : dc;
 
 	/* plain colour under every output */
 	struct wlr_box all;
@@ -179,6 +180,11 @@ void desktop_redraw(struct server *s)
 	if (!ui_canvas_begin(&c, a.width, a.height))
 		return;
 	cairo_t *cr = c.cr;
+	if (theme.classic) {
+		/* flat colour with a fine texture, like a dithered desk */
+		struct rgb dark = {dc.r * 0.82, dc.g * 0.82, dc.b * 0.82};
+		ui_dither(cr, 0, 0, a.width, a.height, dc, dark);
+	} else {
 	/* a gentle vertical fade keeps a flat colour from looking dead */
 	cairo_pattern_t *pat = cairo_pattern_create_linear(0, 0, 0, a.height);
 	cairo_pattern_add_color_stop_rgb(pat, 0, dc.r * 1.06, dc.g * 1.06, dc.b * 1.06);
@@ -186,6 +192,7 @@ void desktop_redraw(struct server *s)
 	cairo_set_source(cr, pat);
 	cairo_paint(cr);
 	cairo_pattern_destroy(pat);
+	}
 
 	for (int i = 0; i < s->n_desk; i++) {
 		struct desk_item *it = &s->desk[i];
