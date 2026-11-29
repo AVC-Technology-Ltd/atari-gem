@@ -265,7 +265,7 @@ static struct search {
 } searches[SEARCHES];
 static int search_rr;
 
-static bool fits_83(const char *n)
+bool tos_fits_83(const char *n)
 {
 	const char *dot = strchr(n, '.');
 	size_t base = dot ? (size_t)(dot - n) : strlen(n);
@@ -300,7 +300,7 @@ static bool match_part(const char *pat, size_t pl, const char *s, size_t sl)
 	return j == sl;
 }
 
-static bool wild_match(const char *pat, const char *name)
+bool tos_wild_match(const char *pat, const char *name)
 {
 	const char *pd = strchr(pat, '.');
 	const char *nd = strchr(name, '.');
@@ -406,11 +406,11 @@ int32_t fsfirst(uint32_t dta, const char *spec, uint16_t attr)
 			bool dots = strcmp(n, ".") == 0 || strcmp(n, "..") == 0;
 			if (dots && (is_root || !(attr & 0x10)))
 				continue;
-			if (!dots && !fits_83(n))
+			if (!dots && !tos_fits_83(n))
 				continue;
-			if (!dots && !wild_match(pat, n))
+			if (!dots && !tos_wild_match(pat, n))
 				continue;
-			if (dots && !wild_match(pat, n) && strcmp(pat, "*.*") != 0)
+			if (dots && !tos_wild_match(pat, n) && strcmp(pat, "*.*") != 0)
 				continue;
 			char p[PATH_MAX + NAME_MAX + 2];
 			snprintf(p, sizeof(p), "%s/%s", host, n);

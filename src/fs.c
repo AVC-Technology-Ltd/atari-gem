@@ -24,6 +24,7 @@ static const struct { const char *ext; enum fs_kind kind; } ext_kinds[] = {
 	/* Atari ST programs, run by gemrun */
 	{"prg", KIND_APP}, {"tos", KIND_APP}, {"ttp", KIND_APP},
 	{"app", KIND_APP}, {"gtp", KIND_APP},
+	{"st", KIND_FLOPPY}, {"msa", KIND_FLOPPY}, {"dim", KIND_FLOPPY},
 	{"png", KIND_IMAGE}, {"jpg", KIND_IMAGE}, {"jpeg", KIND_IMAGE},
 	{"gif", KIND_IMAGE}, {"bmp", KIND_IMAGE}, {"svg", KIND_IMAGE},
 	{"webp", KIND_IMAGE}, {"tif", KIND_IMAGE}, {"tiff", KIND_IMAGE},
@@ -69,6 +70,7 @@ const char *fs_kind_name(enum fs_kind kind)
 	case KIND_REMOVABLE: return "Removable drive";
 	case KIND_TRASH: case KIND_TRASH_FULL: return "Trash";
 	case KIND_PROGRAMS: return "Programs";
+	case KIND_FLOPPY: return "Floppy disk";
 	case KIND_FILE: default: return "File";
 	}
 }

@@ -11,6 +11,7 @@
 #include <time.h>
 
 #include <wlr/types/wlr_scene.h>
+#include <wlr/types/wlr_xdg_shell.h>
 
 #include "server.h"
 
@@ -66,6 +67,12 @@ static void build(struct server *s, int index)
 {
 	struct menu *m = &s->menus[index];
 	m->n_items = 0;
+	if (s->menu_owner) {
+		struct menu *src = &s->menu_owner->shown[index];
+		memcpy(m->items, src->items, sizeof(m->items));
+		m->n_items = src->n_items;
+		return;
+	}
 	struct gwin *w = s->focused;
 	bool folder = w && w->type == GWIN_FOLDER;
 	bool real_folder = folder && !w->folder->programs;
@@ -168,10 +175,9 @@ void menubar_redraw(struct server *s)
 	cairo_fill(cr);
 
 	int x = TITLE_X0;
-	for (int i = 0; i < N_MENUS; i++) {
+	for (int i = 0; i < s->n_menus; i++) {
 		struct menu *m = &s->menus[i];
-		m->title = titles[i];
-		int tw = ui_text_width(cr, titles[i], 13, true) + title_extra(i);
+		int tw = ui_text_width(cr, m->title, 13, true) + title_extra(i);
 		m->title_x = x - 8;
 		m->title_w = tw + 16;
 		bool open = s->open_menu == i;
@@ -182,7 +188,7 @@ void menubar_redraw(struct server *s)
 		}
 		if (i == 0)
 			draw_mark(cr, x, 6.5, open);
-		ui_text(cr, titles[i], x + title_extra(i), 5, 13, true,
+		ui_text(cr, m->title, x + title_extra(i), 5, 13, true,
 			open ? theme.paper : theme.ink);
 		x += tw + 18;
 	}
@@ -335,8 +341,60 @@ void menubar_init(struct server *s)
 	s->menubar = wlr_scene_buffer_create(s->layer_top, NULL);
 	s->dropdown = wlr_scene_buffer_create(s->layer_top, NULL);
 	wlr_scene_node_set_enabled(&s->dropdown->node, false);
+	s->n_menus = N_MENUS;
 	for (int i = 0; i < N_MENUS; i++)
-		s->menus[i].title = titles[i];
+		snprintf(s->menus[i].title, sizeof(s->menus[i].title), "%s", titles[i]);
+}
+
+/* Whose menus belong on the bar: the program in front, if it has any. */
+static struct client_menus *menu_owner(struct server *s)
+{
+	struct gwin *w = s->focused;
+	if (w) {
+		struct client_menus *cm = NULL;
+		if (w->type == GWIN_CLIENT && w->xdg && w->xdg->base->resource)
+			cm = gem_menu_for_client(s,
+				wl_resource_get_client(w->xdg->base->resource));
+		if (cm != s->menu_activated)
+			s->menu_activated = NULL;  /* another window came to the front */
+		if (cm && cm->n_shown > 0)
+			return cm;
+		if (cm || w->type == GWIN_CLIENT)
+			return NULL;
+	}
+	if (s->menu_activated && s->menu_activated->n_shown > 0)
+		return s->menu_activated;
+	return NULL;
+}
+
+static void sync(struct server *s, bool force)
+{
+	struct client_menus *owner = menu_owner(s);
+	if (owner == s->menu_owner && !force)
+		return;
+	menubar_close(s);
+	s->menu_owner = owner;
+	if (owner) {
+		s->n_menus = owner->n_shown;
+		for (int i = 0; i < owner->n_shown; i++)
+			snprintf(s->menus[i].title, sizeof(s->menus[i].title), "%s",
+				owner->shown[i].title);
+	} else {
+		s->n_menus = N_MENUS;
+		for (int i = 0; i < N_MENUS; i++)
+			snprintf(s->menus[i].title, sizeof(s->menus[i].title), "%s", titles[i]);
+	}
+	menubar_redraw(s);
+}
+
+void menubar_sync(struct server *s)
+{
+	sync(s, false);
+}
+
+void menubar_refresh(struct server *s)
+{
+	sync(s, true);
 }
 
 static int title_at(struct server *s, double x, double y)
@@ -344,7 +402,7 @@ static int title_at(struct server *s, double x, double y)
 	if (y < s->screen.y || y >= s->screen.y + MENU_H)
 		return -1;
 	double lx = x - s->screen.x;
-	for (int i = 0; i < N_MENUS; i++) {
+	for (int i = 0; i < s->n_menus; i++) {
 		struct menu *m = &s->menus[i];
 		if (lx >= m->title_x && lx < m->title_x + m->title_w)
 			return i;
@@ -485,6 +543,10 @@ void run_command(struct server *s, enum menu_cmd cmd, int arg)
 	bool folder = w && w->type == GWIN_FOLDER;
 	switch (cmd) {
 	case CMD_NONE:
+		break;
+	case CMD_CLIENT:
+		if (s->menu_owner)
+			gem_menu_selected(s->menu_owner, arg >> 8, arg & 0xFF);
 		break;
 	case CMD_ABOUT:
 		about(s);

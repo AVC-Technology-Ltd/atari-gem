@@ -222,6 +222,7 @@ enum menu_cmd {
 	CMD_DESK_COLOUR,      /* + index in arg */
 	CMD_HOVER_MENUS,
 	CMD_TIDY_DESKTOP,
+	CMD_CLIENT,           /* a GEM program's item: title << 8 | item */
 };
 
 struct menu_item {
@@ -234,16 +235,29 @@ struct menu_item {
 	bool checked;
 };
 
-#define MAX_MENU_ITEMS 24
+#define MAX_MENU_ITEMS 40
 
 struct menu {
-	const char *title;
+	char title[32];
 	int title_x, title_w;
 	struct menu_item items[MAX_MENU_ITEMS];
 	int n_items;
 };
 
-#define N_MENUS 4
+#define N_MENUS 4          /* the desktop's own */
+#define MAX_MENUS 12        /* titles a program may have */
+
+/* A GEM program's menus, handed over with gem_menu_unstable_v1. */
+struct client_menus {
+	struct wl_list link;           /* server->client_menus */
+	struct server *server;
+	struct wl_resource *resource;
+	struct wl_client *client;
+	struct menu building[MAX_MENUS];
+	int n_building;
+	struct menu shown[MAX_MENUS];
+	int n_shown;
+};
 
 /* ---- grabs ------------------------------------------------------------- */
 
@@ -331,7 +345,11 @@ struct server {
 	/* menu bar */
 	struct wlr_scene_buffer *menubar;
 	struct wlr_scene_buffer *dropdown;
-	struct menu menus[N_MENUS];
+	struct menu menus[MAX_MENUS];
+	int n_menus;
+	struct wl_list client_menus;   /* struct client_menus */
+	struct client_menus *menu_owner;   /* whose menus are up; NULL desktop */
+	struct client_menus *menu_activated;
 	int open_menu;                 /* -1 none */
 	int hot_item;                  /* -1 none */
 	char clock_text[64];
@@ -423,6 +441,13 @@ void menubar_close(struct server *s);
 bool menubar_wants_pointer(struct server *s, double x, double y);
 void menubar_tick(struct server *s);
 void run_command(struct server *s, enum menu_cmd cmd, int arg);
+void menubar_sync(struct server *s);   /* after focus or client menus change */
+void menubar_refresh(struct server *s);  /* the same, even if the owner is not new */
+
+/* gemmenu.c */
+void gem_menu_init(struct server *s);
+struct client_menus *gem_menu_for_client(struct server *s, struct wl_client *c);
+void gem_menu_selected(struct client_menus *cm, int title, int item);
 
 /* folder.c */
 struct gwin *folder_open(struct server *s, const char *path, const char *title);
@@ -451,6 +476,14 @@ void alert_redraw(struct gwin *win);
 void alert_button(struct gwin *win, double lx, double ly, bool pressed);
 bool alert_key(struct gwin *win, xkb_keysym_t sym);
 void alert_free(struct gwin *win);
+
+/* disks.c: Atari floppy images opened like disks */
+void disk_open(struct server *s, const char *image);
+void disks_poll(struct server *s);
+void disks_close_all(struct server *s);
+const char *disk_image_for_dir(const char *path);   /* NULL if not on one */
+const char *disk_root_for_dir(const char *path);
+bool disk_is_read_only(const char *dir);
 
 /* drag.c */
 void drag_begin_desktop(struct server *s, int index, double x, double y);

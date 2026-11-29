@@ -81,9 +81,14 @@ int32_t dsetpath(const char *atari);
 /* Fsfirst / Fsnext fill the DTA at `dta`. */
 int32_t fsfirst(uint32_t dta, const char *spec, uint16_t attr);
 int32_t fsnext(uint32_t dta);
+/* 8.3 names and TOS wildcards, as Fsfirst sees them */
+bool tos_fits_83(const char *name);
+bool tos_wild_match(const char *pattern, const char *name);
 void host_dos_time(time_t t, uint16_t *time_out, uint16_t *date_out);
 
 /* console.c */
+/* UTF-8 for Atari characters 0x80-0xFF. */
+extern const char *const atari_utf8[128];
 void console_init(void);
 void console_restore(void);
 void con_out(uint8_t c);           /* through the VT52 emulation */
