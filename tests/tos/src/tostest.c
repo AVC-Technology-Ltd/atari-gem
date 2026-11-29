@@ -1,0 +1,180 @@
+/*
+ * Copyright (c) 2026 AVC Technology Ltd
+ * SPDX-License-Identifier: MIT
+ *
+ * A TOS program that exercises gemrun's GEMDOS, BIOS and XBIOS. Built with
+ * a 68000 cross compiler by build.sh; the result, TOSTEST.TOS, is checked in
+ * so the tests run without one.
+ */
+#include "osbind.h"
+
+extern char *_basepage;
+static int failures;
+
+static void puts_(const char *s) { Cconws(s); }
+
+static void put_hex(unsigned long v, int digits)
+{
+	char buf[9];
+	for (int i = digits - 1; i >= 0; i--) {
+		int d = v & 15;
+		buf[i] = (char)(d < 10 ? '0' + d : 'A' + d - 10);
+		v >>= 4;
+	}
+	buf[digits] = 0;
+	puts_(buf);
+}
+
+static void put_dec(long v)
+{
+	static const long pow10[] = {1000000000, 100000000, 10000000, 1000000,
+		100000, 10000, 1000, 100, 10, 1};
+	char buf[12];
+	int n = 0;
+	if (v < 0) {
+		buf[n++] = '-';
+		v = -v;
+	}
+	int started = 0;
+	for (int i = 0; i < 10; i++) {
+		char d = '0';
+		while (v >= pow10[i]) {
+			v -= pow10[i];
+			d++;
+		}
+		if (d != '0' || started || i == 9) {
+			buf[n++] = d;
+			started = 1;
+		}
+	}
+	buf[n] = 0;
+	puts_(buf);
+}
+
+static int streq(const char *a, const char *b)
+{
+	while (*a && *a == *b) {
+		a++;
+		b++;
+	}
+	return *a == *b;
+}
+
+static void check(int ok, const char *what)
+{
+	puts_(ok ? "ok   " : "FAIL ");
+	puts_(what);
+	puts_("\r\n");
+	if (!ok)
+		failures++;
+}
+
+static long os_version(void)
+{
+	/* Runs in supervisor mode via Supexec: read the OS header. */
+	char *sysbase = *(char **)0x4F2;
+	return *(unsigned short *)(sysbase + 2);
+}
+
+static int child(void)
+{
+	puts_("child: running, returning 42\r\n");
+	return 42;
+}
+
+int main(void)
+{
+	char *cmd = _basepage + 0x80;
+	if (cmd[0] >= 5 && streq(cmd + 1, "child"))
+		return child();
+
+	puts_("Hello from the 68000!\r\n");
+	puts_("command line: \"");
+	puts_(cmd + 1);
+	puts_("\"\r\n");
+
+	check(Sversion() == 0x2000, "Sversion reports GEMDOS 0.20");
+	check(Getrez() == 2, "Getrez reports ST high");
+	check(Dgetdrv() == 2, "current drive is C:");
+
+	/* Memory */
+	long largest = Malloc(-1L);
+	check(largest > 100000, "Malloc(-1) reports free memory");
+	char *p = (char *)Malloc(1000L);
+	check(p != 0, "Malloc(1000)");
+	for (int i = 0; i < 1000; i++)
+		p[i] = (char)i;
+	int same = 1;
+	for (int i = 0; i < 1000; i++)
+		if (p[i] != (char)i)
+			same = 0;
+	check(same, "memory holds what was written");
+	check(Mfree(p) == 0, "Mfree");
+	check(Mfree(p) < 0, "Mfree twice fails");
+
+	/* Files */
+	long h = Fcreate("TEST.TXT", 0);
+	check(h >= 6, "Fcreate");
+	check(Fwrite((short)h, 6L, "gemrun") == 6, "Fwrite");
+	check(Fclose((short)h) == 0, "Fclose");
+	h = Fopen("test.txt", 0);
+	check(h >= 6, "Fopen in a different case");
+	char buf[32];
+	check(Fread((short)h, 32L, buf) == 6, "Fread gets 6 bytes");
+	buf[6] = 0;
+	check(streq(buf, "gemrun"), "file holds what was written");
+	check(Fseek(0L, (short)h, 2) == 6, "Fseek to the end");
+	check(Fseek(10L, (short)h, 0) < 0, "Fseek past the end fails");
+	Fclose((short)h);
+	check(Fopen("NOSUCH.TXT", 0) == -33, "Fopen of a missing file gives EFILNF");
+
+	char dta[44];
+	Fsetdta(dta);
+	long r = Fsfirst("*.TXT", 0);
+	int found = 0;
+	while (r == 0) {
+		if (streq(dta + 30, "TEST.TXT") && *(long *)(dta + 26) == 6)
+			found = 1;
+		r = Fsnext();
+	}
+	check(found, "Fsfirst/Fsnext find TEST.TXT, 6 bytes");
+	check(Frename("TEST.TXT", "RENAMED.TXT") == 0, "Frename");
+	check(Fdelete("RENAMED.TXT") == 0, "Fdelete");
+	check(Fsfirst("RENAMED.TXT", 0) < 0, "deleted file is gone");
+
+	/* Folders */
+	check(Dcreate("SUBDIR") == 0, "Dcreate");
+	check(Dsetpath("SUBDIR") == 0, "Dsetpath");
+	char path[128];
+	Dgetpath(path, 0);
+	check(streq(path, "\\SUBDIR"), "Dgetpath gives \\SUBDIR");
+	check(Dsetpath("..") == 0, "Dsetpath ..");
+	check(Ddelete("SUBDIR") == 0, "Ddelete");
+
+	/* Supervisor mode */
+	check(Super(1L) == 0, "Super(1) says user mode");
+	long old = Super(0L);
+	check(Super(1L) == -1, "Super(0) enters supervisor mode");
+	unsigned long t0 = *(volatile unsigned long *)0x4BA;
+	check(*(unsigned long *)0x4F2 != 0, "_sysbase is set");
+	Super(old);
+	check(Super(1L) == 0, "back in user mode");
+	(void)t0;
+	check(Supexec(os_version) == 0x0206, "Supexec reads TOS 2.06 from the OS header");
+
+	/* Processes */
+	char tail[8] = {5, 'c', 'h', 'i', 'l', 'd', 0};
+	check(Pexec(0, "TOSTEST.TOS", tail, 0L) == 42, "Pexec runs a child that returns 42");
+	check(Super(1L) == 0, "still in user mode after the child");
+
+	puts_("date word: ");
+	put_hex((unsigned long)Tgetdate(), 4);
+	puts_("\r\n");
+	if (failures) {
+		put_dec(failures);
+		puts_(" checks failed\r\n");
+		return 1;
+	}
+	puts_("ALL CHECKS PASSED\r\n");
+	return 0;
+}

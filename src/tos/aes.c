@@ -1,0 +1,99 @@
+/*
+ * Copyright (c) 2026 AVC Technology Ltd
+ * SPDX-License-Identifier: MIT
+ *
+ * TRAP #2 (AES and VDI) and Line-A. GEM itself is the next stage (see
+ * docs/TOS-PROGRAMS.md): for now GEM programs are told politely that there
+ * is no AES, which well-behaved ones handle by quitting, and the Line-A
+ * calls programs make at start-up get sensible answers.
+ */
+#define _GNU_SOURCE
+#include "tos.h"
+#include "machine.h"
+
+#include "m68k.h"
+
+void linea_init(void)
+{
+	uint32_t v = LINEA_VARS;
+	/* Negative offsets: the screen as Line-A sees it (640x400 mono). */
+	mem_w16(v - 0x2E, 16);        /* V_CEL_HT */
+	mem_w16(v - 0x2C, 79);        /* V_CEL_MX */
+	mem_w16(v - 0x2A, 24);        /* V_CEL_MY */
+	mem_w16(v - 0x28, 16 * 80);   /* V_CEL_WR */
+	mem_w16(v - 0x0C, 640);       /* V_REZ_HZ */
+	mem_w16(v - 0x04, 400);       /* V_REZ_VT */
+	mem_w16(v - 0x02, 80);        /* BYTES_LIN */
+	/* Positive offsets */
+	mem_w16(v + 0x00, 1);         /* v_planes */
+	mem_w16(v + 0x02, 80);        /* v_lin_wr */
+	/* Font header pointers and the routine table point at zeros. */
+	for (int i = 0; i < 3; i++)
+		mem_w32(LINEA_FONTS + 4u * (uint32_t)i, LINEA_FONTS + 0x40);
+	for (int i = 0; i < 16; i++)
+		mem_w32(LINEA_FUNCS + 4u * (uint32_t)i, RTS_ADDR);
+}
+
+void linea_call(uint16_t op)
+{
+	switch (op & 0x0F) {
+	case 0x0: /* Initialise: hand out the tables */
+		m68k_set_reg(M68K_REG_D0, LINEA_VARS);
+		m68k_set_reg(M68K_REG_A0, LINEA_VARS);
+		m68k_set_reg(M68K_REG_A1, LINEA_FONTS);
+		m68k_set_reg(M68K_REG_A2, LINEA_FUNCS);
+		break;
+	case 0x9: case 0xA: /* show / hide mouse: nothing to do in a terminal */
+		break;
+	default: {
+		static uint16_t warned;
+		if (!(warned & (1u << (op & 0x0F)))) {
+			warned |= (uint16_t)(1u << (op & 0x0F));
+			tos_log("Line-A graphics call $%04X is not supported yet", op);
+		}
+		break;
+	}
+	}
+}
+
+void aes_vdi_call(void)
+{
+	uint16_t d0 = (uint16_t)m68k_get_reg(NULL, M68K_REG_D0);
+	uint32_t pb = m68k_get_reg(NULL, M68K_REG_D1);
+	static bool told;
+
+	if (d0 == 0xFFFE)
+		return; /* "is GEM there?": leaving D0 alone says no */
+
+	if (d0 == 200) {
+		/* AES: AESPB = control, global, int_in, int_out, addr_in, addr_out */
+		uint32_t control = mem_r32(pb), global = mem_r32(pb + 4);
+		uint32_t int_out = mem_r32(pb + 12);
+		uint16_t op = mem_r16(control);
+		if (M.trace)
+			tos_log("AES %d", op);
+		if (op == 10 && !told) {         /* appl_init */
+			told = true;
+			tos_log("this is a GEM program; GEM windows are not supported "
+				"yet, so it will most likely quit");
+		}
+		if (op == 10 && global)
+			mem_w16(global, 0x0000);     /* ap_version: no AES */
+		mem_w16(int_out, op == 10 ? 0xFFFF : 0); /* appl_init fails */
+		return;
+	}
+	if (d0 == 115) {
+		/* VDI: VDIPB = contrl, intin, ptsin, intout, ptsout */
+		uint32_t contrl = mem_r32(pb);
+		uint16_t op = mem_r16(contrl);
+		if (M.trace)
+			tos_log("VDI %d", op);
+		mem_w16(contrl + 4, 0);          /* no points back */
+		mem_w16(contrl + 8, 0);          /* no ints back */
+		if (op == 100 || op == 1)
+			mem_w16(contrl + 12, 0);     /* open workstation: handle 0 = failed */
+		return;
+	}
+	if (M.trace)
+		tos_log("TRAP #2 with D0=%d ignored", d0);
+}

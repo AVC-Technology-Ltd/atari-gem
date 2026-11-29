@@ -13,6 +13,29 @@ add_project_arguments([
 
 cc = meson.get_compiler('c')
 
+# gemrun runs Atari ST programs: Musashi for the 68000, TOS in C.
+subdir('third_party/musashi')
+executable('gemrun',
+	'src/tos/main.c',
+	'src/tos/machine.c',
+	'src/tos/gemdos.c',
+	'src/tos/files.c',
+	'src/tos/console.c',
+	'src/tos/bios.c',
+	'src/tos/aes.c',
+	link_with: musashi_lib,
+	include_directories: musashi_inc,
+	c_args: musashi_args,
+	install: true,
+)
+gemrun_tests = find_program('tests/tos/run-tests.sh')
+test('gemrun', gemrun_tests, args: [meson.current_build_dir() / 'gemrun'],
+	workdir: meson.current_source_dir() / 'tests/tos')
+
+if not get_option('desktop')
+	subdir_done()
+endif
+
 # Raspberry Pi OS Trixie / Debian 13 ship wlroots 0.18; 0.17 is accepted so
 # the desktop can be developed on Ubuntu 24.04.
 wlroots = dependency('wlroots-0.18', required: false)

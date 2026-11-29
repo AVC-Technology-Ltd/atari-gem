@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -442,9 +443,65 @@ int folder_selection(struct gwin *w, char ***paths)
 	return n;
 }
 
+/* Append `in` to `out` in single quotes for /bin/sh. */
+static bool sh_quote(char *out, size_t size, const char *in)
+{
+	size_t n = strlen(out);
+	if (n + 1 >= size)
+		return false;
+	out[n++] = '\'';
+	for (; *in; in++) {
+		const char *piece = *in == '\'' ? "'\\''" : NULL;
+		size_t len = piece ? strlen(piece) : 1;
+		if (n + len + 2 >= size)
+			return false;
+		if (piece)
+			memcpy(out + n, piece, len);
+		else
+			out[n] = *in;
+		n += len;
+	}
+	out[n++] = '\'';
+	out[n] = 0;
+	return true;
+}
+
+static bool is_atari_program(const char *path)
+{
+	const char *dot = strrchr(path, '.');
+	static const char *exts[] = {"prg", "tos", "ttp", "app", "gtp", NULL};
+	if (!dot || strchr(dot, '/'))
+		return false;
+	for (int i = 0; exts[i]; i++)
+		if (strcasecmp(dot + 1, exts[i]) == 0)
+			return true;
+	return false;
+}
+
+/* Atari programs run under gemrun in a terminal, which stays open at the
+ * end so their last words can be read. GEM programs get their own windows
+ * in a later version. */
+static void run_atari_program(struct server *s, const char *path)
+{
+	char cmd[4096];
+	snprintf(cmd, sizeof(cmd), "%s -e sh -c ", s->cfg.terminal);
+	if (!sh_quote(cmd, sizeof(cmd), "gemrun \"$0\"; echo; "
+			"printf 'Press Return to close.'; read x") ||
+			strlen(cmd) + 2 >= sizeof(cmd))
+		return;
+	strcat(cmd, " ");
+	if (!sh_quote(cmd, sizeof(cmd), path))
+		return;
+	spawn(cmd);
+}
+
 void open_path(struct server *s, const char *path, enum fs_kind kind)
 {
 	size_t n = strlen(path);
+	if (is_atari_program(path)) {
+		run_atari_program(s, path);
+		return;
+	}
 	if (n > 8 && strcmp(path + n - 8, ".desktop") == 0) {
 		struct fs_entry app;
 		if (fs_parse_desktop_file(path, &app)) {

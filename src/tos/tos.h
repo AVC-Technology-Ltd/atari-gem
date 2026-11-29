@@ -1,0 +1,105 @@
+/*
+ * Copyright (c) 2026 AVC Technology Ltd
+ * SPDX-License-Identifier: MIT
+ *
+ * The parts of TOS that gemrun reimplements in C.
+ */
+#ifndef GEMRUN_TOS_H
+#define GEMRUN_TOS_H
+
+#include <stdbool.h>
+#include <stdint.h>
+#include <time.h>
+
+/* GEMDOS error codes */
+#define E_OK      0
+#define ERROR    -1
+#define EDRVNR   -2
+#define EUNCMD   -3
+#define EINVFN  -32
+#define EFILNF  -33
+#define EPTHNF  -34
+#define ENHNDL  -35
+#define EACCDN  -36
+#define EIHNDL  -37
+#define ENSMEM  -39
+#define EIMBA   -40
+#define EDRIVE  -46
+#define ENMFIL  -49
+#define E_RANGE -64  /* ERANGE in TOS; renamed to stay clear of errno.h */
+#define EPLFMT  -66
+#define EGSBF   -67
+
+/* Basepage offsets */
+#define BP_LOWTPA   0x00
+#define BP_HITPA    0x04
+#define BP_TBASE    0x08
+#define BP_TLEN     0x0C
+#define BP_DBASE    0x10
+#define BP_DLEN     0x14
+#define BP_BBASE    0x18
+#define BP_BLEN     0x1C
+#define BP_DTA      0x20
+#define BP_PARENT   0x24
+#define BP_ENV      0x2C
+#define BP_DEVX     0x30
+#define BP_DEFDRV   0x37
+#define BP_CMDLIN   0x80
+#define BP_SIZE     0x100
+
+/* gemdos.c */
+int32_t gemdos_call(void);
+void gemdos_init(void);
+/* Make `bp` the running process (sets p_run and the DTA). */
+void gemdos_start(uint32_t bp);
+/* Memory blocks (Malloc/Mfree/Mshrink); owner is a basepage address. */
+uint32_t mem_alloc(uint32_t size, uint32_t owner);
+uint32_t mem_largest(void);
+int32_t mem_free_block(uint32_t addr);
+int32_t mem_shrink(uint32_t addr, uint32_t size);
+void mem_free_owner(uint32_t owner);
+/* Load a program and return its basepage, or a negative GEMDOS error. */
+int32_t prg_load(const char *host_path, const char *cmdline, uint32_t env,
+	uint32_t parent);
+/* The basepage of the program that is running now (also at p_run). */
+extern uint32_t cur_basepage;
+
+/* files.c: drives and paths */
+#define MAX_DRIVES 26
+bool drive_map(int drive, const char *host_dir);
+void drive_set_default(int drive);
+int drive_default(void);
+uint32_t drive_bits(void);
+/* Turn an Atari path into a host path. If `must_exist` the last component
+ * is matched case-insensitively against the directory; otherwise only the
+ * directories must exist. Returns 0 or a GEMDOS error. */
+int path_to_host(const char *atari, char *host, int size, bool must_exist);
+/* Make an Atari path (C:\FOO\BAR.PRG) for a host file, if it is on a drive. */
+bool path_from_host(const char *host, char *atari, int size);
+int32_t dgetpath(char *out, int size, int drive);
+int32_t dsetpath(const char *atari);
+/* Fsfirst / Fsnext fill the DTA at `dta`. */
+int32_t fsfirst(uint32_t dta, const char *spec, uint16_t attr);
+int32_t fsnext(uint32_t dta);
+void host_dos_time(time_t t, uint16_t *time_out, uint16_t *date_out);
+
+/* console.c */
+void console_init(void);
+void console_restore(void);
+void con_out(uint8_t c);           /* through the VT52 emulation */
+void con_write(const uint8_t *p, uint32_t n);
+bool con_in_ready(void);
+/* Blocking read of one key; returns the TOS scancode<<16 | ascii. */
+uint32_t con_in(void);
+void con_flush(void);
+
+/* bios.c */
+int32_t bios_call(void);
+int32_t xbios_call(void);
+
+/* aes.c: TRAP #2 and Line-A. Not implemented yet beyond safe answers. */
+void aes_vdi_call(void);
+void linea_call(uint16_t opcode);
+void linea_init(void);
+
+#endif

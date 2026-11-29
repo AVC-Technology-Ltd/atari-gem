@@ -21,6 +21,9 @@ static const struct { const char *ext; enum fs_kind kind; } ext_kinds[] = {
 	{"csv", KIND_TEXT}, {"cfg", KIND_TEXT}, {"rst", KIND_TEXT},
 	{"pdf", KIND_TEXT}, {"doc", KIND_TEXT}, {"docx", KIND_TEXT},
 	{"odt", KIND_TEXT},
+	/* Atari ST programs, run by gemrun */
+	{"prg", KIND_APP}, {"tos", KIND_APP}, {"ttp", KIND_APP},
+	{"app", KIND_APP}, {"gtp", KIND_APP},
 	{"png", KIND_IMAGE}, {"jpg", KIND_IMAGE}, {"jpeg", KIND_IMAGE},
 	{"gif", KIND_IMAGE}, {"bmp", KIND_IMAGE}, {"svg", KIND_IMAGE},
 	{"webp", KIND_IMAGE}, {"tif", KIND_IMAGE}, {"tiff", KIND_IMAGE},

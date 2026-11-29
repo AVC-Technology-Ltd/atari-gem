@@ -1,0 +1,2 @@
+option('desktop', type: 'boolean', value: true,
+	description: 'Build the GEM Desktop compositor (needs wlroots); off builds only gemrun')

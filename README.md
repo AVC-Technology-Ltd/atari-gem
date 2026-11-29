@@ -38,6 +38,14 @@ artwork, fonts or other assets are used.
 - **Alerts** for confirmations, with a heavier outline on the default button.
 - **Desk colours**: Meadow, Lagoon, Slate, Plum, Ember and Paper.
 
+### Atari ST programs
+
+`gemrun` runs Atari ST TOS programs (`.TOS`, `.TTP`) on the 68000 emulator
+Musashi, with TOS itself rewritten in C, so no Atari ROM is needed.
+Double-click one on the desk, or run `gemrun PROGRAM.TOS` in a terminal.
+GEM programs with windows are the next stage. Details and the plan:
+[docs/TOS-PROGRAMS.md](docs/TOS-PROGRAMS.md).
+
 ### Keys
 
 | Keys | Does |
@@ -130,6 +138,8 @@ Other files read at start-up:
 | `src/ui.c` | Drawing helpers and the icon set |
 | `src/fs.c` | Files, trash, mounts, `.desktop` parsing (unit tested) |
 | `src/config.c` | Settings file |
+| `src/tos/` | gemrun: TOS (GEMDOS, BIOS, XBIOS) for Atari programs |
+| `third_party/musashi/` | The Musashi 68000 emulator (MIT) |
 | `tools/gem-pointer.c` | Drives the pointer for headless tests and screenshots |
 
 ### Headless testing
@@ -145,6 +155,7 @@ grim shot.png
 - **Tested here, not yet on a Pi.** Development used wlroots 0.17 with the
   headless backend; the wlroots 0.18 code paths were checked against 0.18
   headers but not run. The first real-hardware run may need fixes.
+- Atari GEM programs (windows, menus) do not run yet; TOS programs do.
 - No Xwayland, so X11-only apps do not start.
 - No layer-shell, so panels, docks and on-screen keyboards from other
   projects do not appear.
