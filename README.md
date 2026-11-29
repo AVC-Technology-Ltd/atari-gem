@@ -44,7 +44,8 @@ artwork, fonts or other assets are used.
 and GEM themselves rewritten in C, so no Atari ROM is needed. TOS programs
 (`.TOS`, `.TTP`) run in a terminal; GEM programs (`.PRG`, `.APP`) open
 their windows on the desktop and put their menus on its menu bar.
-Double-click one on the desk, or run `gemrun PROGRAM.PRG`. Details:
+Double-click one on the desk, or run `gemrun PROGRAM.PRG`. Floppy disk images
+(`.ST`, `.MSA`, `.DIM`) open like disks, and programs on them see drive A:. Details:
 [docs/TOS-PROGRAMS.md](docs/TOS-PROGRAMS.md).
 
 ### Keys
@@ -140,6 +141,9 @@ Other files read at start-up:
 | `src/fs.c` | Files, trash, mounts, `.desktop` parsing (unit tested) |
 | `src/config.c` | Settings file |
 | `src/tos/` | gemrun: TOS (GEMDOS, BIOS, XBIOS) for Atari programs |
+| `src/floppy.c` | Atari floppy images (.ST, .MSA, .DIM) and their FAT12 files |
+| `src/disks.c` | Opening floppy images on the desk |
+| `src/gemdisk.c` | gemdisk: list, extract, store or make floppy images |
 | `src/tos/gem/` | gemrun's GEM: AES, VDI and its Wayland windows |
 | `protocols/` | Wayland protocol for GEM programs' menus on the menu bar |
 | `third_party/musashi/` | The Musashi 68000 emulator (MIT) |

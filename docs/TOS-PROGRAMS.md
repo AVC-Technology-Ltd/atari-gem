@@ -16,6 +16,8 @@ still growing (see [GEM programs](#gem-programs)).
 ```sh
 gemrun HELLO.TOS
 gemrun -C ~/atari ~/atari/TOOLS/ARCHIVER.TTP -x FILES.ZIP
+gemrun GAMES.MSA                      # runs the program on the disk, as A:
+gemrun -a DISK1.ST 'A:\TOOLS\EDIT.PRG'
 gemrun --help
 ```
 
@@ -95,6 +97,54 @@ Drive `C:` is the program's folder unless `-C DIR` says otherwise; `-d X=DIR`
 maps any other letter. Atari paths are matched against host names without
 regard to case, so `C:\DATA\SCORES.DAT` finds `data/scores.dat`. Directory
 listings only show names that fit 8.3, in capitals, as an ST would see them.
+
+### Floppy disk images
+
+Atari software is mostly kept as floppy disk images. gemrun, GEM Desktop
+and the `gemdisk` tool read three kinds, and write changes back in the same
+kind:
+
+| Kind | What it is |
+| --- | --- |
+| `.ST` | Every sector, in order (raw) |
+| `.MSA` | Magic Shadow Archiver: track by track, run-length packed |
+| `.DIM` | FastCopy Pro: a 32-byte header, then every sector |
+
+`.STX` (Pasti) images of copy-protected disks are not supported: they hold
+the disk's low-level timing, which only a full-machine emulator like Hatari
+can use.
+
+* **In gemrun**, `-a IMAGE` (or `-d X=IMAGE`) makes the disk a drive.
+  Given an image instead of a program, gemrun runs the program on it, as
+  `A:`; if there are several, it lists them so you can name one
+  (`gemrun -a GAMES.MSA 'A:\GAME2.PRG'`). The folder holding the image is
+  `C:`. Files the program writes to the disk are saved back into the image
+  when it finishes, unless the image is read-only.
+* **On GEM Desktop**, an image shows as a floppy disk; double-click it to
+  open it like a disk. You can copy files in and out, make folders and
+  delete files; a second after the files stop changing they are written
+  back into the image. Programs started from it see it as `A:`. Names are
+  made to fit 8.3 in capitals, as on a real ST disk.
+* **`gemdisk`** works from a terminal:
+
+  ```sh
+  gemdisk list GAMES.MSA            # what is on it
+  gemdisk extract GAMES.MSA games/  # copy its files out
+  gemdisk store GAMES.MSA games/    # replace its files with a folder's
+  gemdisk new BLANK.ST              # a blank 720 KB disk (.st, .msa, .dim)
+  ```
+
+How it works: the image is read into memory as plain sectors, and its FAT12
+file system (the same as a DOS floppy, with Atari boot sectors) is copied
+out to a private folder, which gemrun maps as a drive and the desktop opens
+as a window. Writing back rebuilds the disk's FAT and folders from that
+folder, keeping the boot sector and volume label, and saves the image in
+its own format. A disk that would be too full is left unchanged.
+
+`tests/tos/DEMO.MSA` is a sample disk to try: it holds `GEMTEST.PRG`, a few
+small TOS programs and a `README.TXT`, all built from this repository.
+
+![A floppy image opened on the desktop](screenshots/floppy-image.png)
 
 ### The console
 
@@ -206,4 +256,5 @@ Desktop as the `gem` test.
   full-machine emulator like Hatari.
 - Long file names and Pexec `ARGV` passing; command lines are cut to 125
   characters.
-- Floppy and raw disk access (`Rwabs`, `Floprd`) report "drive not ready".
+- Raw disk access (`Rwabs`, `Floprd`) reports "drive not ready", even for
+  floppy images: programs see their files, not their sectors.

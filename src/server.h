@@ -477,6 +477,14 @@ void alert_button(struct gwin *win, double lx, double ly, bool pressed);
 bool alert_key(struct gwin *win, xkb_keysym_t sym);
 void alert_free(struct gwin *win);
 
+/* disks.c: Atari floppy images opened like disks */
+void disk_open(struct server *s, const char *image);
+void disks_poll(struct server *s);
+void disks_close_all(struct server *s);
+const char *disk_image_for_dir(const char *path);   /* NULL if not on one */
+const char *disk_root_for_dir(const char *path);
+bool disk_is_read_only(const char *dir);
+
 /* drag.c */
 void drag_begin_desktop(struct server *s, int index, double x, double y);
 void drag_begin_files(struct server *s, struct gwin *win, double x, double y);
