@@ -1,4 +1,8 @@
 /*
+ * Copyright (c) 2026 AVC Technology Ltd
+ * SPDX-License-Identifier: MIT
+ */
+/*
  * Windows: application (xdg-shell) windows and GEM Desktop's own folder and
  * alert windows share one frame, stacking order and focus model.
  */

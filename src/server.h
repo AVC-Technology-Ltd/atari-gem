@@ -1,4 +1,8 @@
 /*
+ * Copyright (c) 2026 AVC Technology Ltd
+ * SPDX-License-Identifier: MIT
+ */
+/*
  * GEM Desktop: a small Wayland compositor with a desktop in the spirit of
  * GEM (menu bar, drive icons, folder windows), with its own modern look.
  */

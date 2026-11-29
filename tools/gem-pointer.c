@@ -1,4 +1,8 @@
 /*
+ * Copyright (c) 2026 AVC Technology Ltd
+ * SPDX-License-Identifier: MIT
+ */
+/*
  * gem-pointer: drives the pointer through the virtual-pointer protocol so
  * GEM Desktop can be tested without a mouse (headless, CI, screenshots).
  *

@@ -1,4 +1,8 @@
 /*
+ * Copyright (c) 2026 AVC Technology Ltd
+ * SPDX-License-Identifier: MIT
+ */
+/*
  * The menu bar along the top of the screen, with GEM's four menus:
  * Desk, File, View and Options. Menus drop down when the pointer touches
  * a title (as in GEM) or on a click, if hover is turned off.
@@ -506,6 +510,8 @@ static void about(struct server *s)
 		"GEM Desktop 0.1\n"
 		"A Wayland desktop for Raspberry Pi,\n"
 		"inspired by Digital Research's GEM.\n"
+		"Copyright \u00a9 2026 AVC Technology Ltd.\n"
+		"Open source under the MIT licence.\n"
 		"\n"
 		"Alt+Tab switches windows. Alt+drag moves them.\n"
 		"Ctrl+Alt+T opens a terminal.\n"

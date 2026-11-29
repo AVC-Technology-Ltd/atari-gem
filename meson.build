@@ -1,5 +1,8 @@
+# Copyright (c) 2026 AVC Technology Ltd
+# SPDX-License-Identifier: MIT
 project('gemdesk', 'c',
 	version: '0.1.0',
+	license: 'MIT',
 	meson_version: '>=0.60.0',
 	default_options: ['c_std=gnu11', 'warning_level=2', 'werror=false'],
 )

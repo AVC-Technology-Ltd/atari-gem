@@ -1,4 +1,6 @@
 #!/bin/sh
+# Copyright (c) 2026 AVC Technology Ltd
+# SPDX-License-Identifier: MIT
 # Runs GEM Desktop as a window on an ordinary Linux desktop, for trying it
 # out without a Raspberry Pi. Opens a terminal inside it once it is up.
 #

@@ -1,5 +1,7 @@
 # GEM Desktop
 
+**A Wayland desktop for Raspberry Pi, by AVC Technology Ltd.**
+
 A desktop for Raspberry Pi OS in the spirit of Digital Research's GEM, the
 desktop of the Atari ST. It is its own Wayland compositor: it draws the menu
 bar, the desk with its drive icons, folder windows, alert boxes and the frames
@@ -171,3 +173,8 @@ grim shot.png
 - Renaming files, copy progress, and dragging files into application windows.
 - The menu bar and icons live on the first screen; other screens show the
   desk colour only.
+
+## Copyright
+
+Copyright © 2026 AVC Technology Ltd. GEM Desktop is open source under the
+[MIT licence](LICENSE), which also lists the third-party material used.

@@ -1,3 +1,7 @@
+/*
+ * Copyright (c) 2026 AVC Technology Ltd
+ * SPDX-License-Identifier: MIT
+ */
 #include <stdlib.h>
 #include <time.h>
 
