@@ -93,6 +93,10 @@ uint32_t now_ms32(void);
 bool wl_pointer_in(const struct gwindow *w, double *x, double *y);
 void wl_cursor_update(void);     /* after screen_hides_cursor() changes */
 bool screen_hides_cursor(void);  /* screen.c */
+struct gwindow *screen_window(void);          /* the ST screen, or NULL */
+/* A borderless window over the whole screen, opened by a program that
+ * then draws on the screen itself, is not shown: the ST screen is. */
+bool screen_absorbs(const struct gwindow *w);
 
 /* Pointer and keyboard state, in screen coordinates. */
 extern int mouse_x, mouse_y, mouse_buttons, kbd_state;
@@ -110,6 +114,8 @@ struct gem_ev {
 void gem_post(const struct gem_ev *e);
 void gem_post_msg(int type, int handle, int x, int y, int w, int h);
 bool gem_peek(enum gem_ev_type type, struct gem_ev *out, bool remove);
+void gem_queue_stash(void);      /* set pending input aside ... */
+void gem_queue_unstash(void);    /* ... and put it back */
 
 /* ---- vdi.c ---- */
 void vdi_call(uint32_t pb);

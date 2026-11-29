@@ -107,6 +107,22 @@ static bool program_has_gem_windows(void)
 	return false;
 }
 
+struct gwindow *screen_window(void)
+{
+	return scr_win;
+}
+
+static bool is_screen_grabber(const struct gwindow *w)
+{
+	return w->used && !w->dialog && !w->console && (w->kind & 0x0FFF) == 0 &&
+		w->cur.w >= screen_w * 3 / 4 && w->cur.h >= (screen_h - MENU_H) * 3 / 4;
+}
+
+bool screen_absorbs(const struct gwindow *w)
+{
+	return scr_win && is_screen_grabber(w);
+}
+
 static bool screen_open(void)
 {
 	if (scr_win)
@@ -137,6 +153,11 @@ static bool screen_open(void)
 		scr_win = w;
 		M.screen_dirty = true;
 		wl_window_map(w);
+		/* a program that opened a blank window over the whole screen
+		 * to keep GEM off it, then drew on the screen: show the screen */
+		for (int j = 0; j < MAX_WINDOWS; j++)
+			if (is_screen_grabber(&gem_windows[j]) && gem_windows[j].surface)
+				wl_window_unmap(&gem_windows[j]);
 		return true;
 	}
 	scr_failed = true;
@@ -550,7 +571,10 @@ bool gem_stuck_alert(const char *name, unsigned secs)
 	snprintf(spec, sizeof(spec), "[3][%.40s is not responding.|It has made no "
 		"TOS calls for %u|seconds. Wait for it, or quit it?][Wait|Quit]",
 		name, secs);
-	return form_alert(1, spec) == 1;
+	gem_queue_stash();
+	int r = form_alert(1, spec);
+	gem_queue_unstash();
+	return r == 1;
 }
 
 void gem_crash_alert(const char *name, int bombs, const char *what, uint32_t pc)
@@ -560,5 +584,7 @@ void gem_crash_alert(const char *name, int bombs, const char *what, uint32_t pc)
 	char spec[300];
 	snprintf(spec, sizeof(spec), "[3][%.40s has crashed:|%d bombs (%s)|at $%06X.][OK]",
 		name, bombs, what, pc);
+	gem_queue_stash();
 	form_alert(1, spec);
+	gem_queue_unstash();
 }

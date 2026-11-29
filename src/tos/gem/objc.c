@@ -1007,6 +1007,7 @@ int16_t form_alert(int def, const char *spec)
 	}
 	draw_to_targets(r, NULL, draw_alert, &a);
 	int result = 0;
+	(void)wl_dialog_close_asked();    /* forget a close meant for another */
 	while (!result && M.running) {
 		wl_flush_windows();
 		struct gem_ev e;

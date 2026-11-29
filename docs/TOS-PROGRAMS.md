@@ -88,10 +88,18 @@ SoftFloat 2b, whose permissive licence asks that its notice is kept; it is.
 | `$008000`–screen | Program memory (Malloc, basepages) |
 | top 32 KB of RAM | Screen memory (32000 bytes, any of the three resolutions) |
 | `$E00000` | Fake ROM: OS header (says TOS 2.06), stubs, keyboard interrupt |
-| `$FA0000`–`$FEFFFF` | Cartridge and old TOS 1 ROM area: read as 0, writes ignored |
+| `$FA0000`–`$FBFFFF` | Cartridge port: reads as 0 |
 | `$FF8000`– | Hardware registers: see below |
 
 Memory is 4 MB by default (`-m 1` to `-m 14`).
+
+As on an ST, the 68000 gets a **bus error** (2 bombs) when it touches an
+address where nothing is: past the end of memory, between the ROM and the
+hardware registers, or the first 2 KB from user mode; and when it writes to
+the ROM or the cartridge. Programs that probe for memory or hardware with
+their own bus error handler see what they would on a real machine, and a
+program that jumps into nowhere stops at once with a crash alert rather
+than running on through empty memory.
 
 ### Files and drives
 
@@ -195,6 +203,9 @@ through TOS or writes to screen memory, its screen appears in a window
 * **Vertical blank**: a handler the program puts at `$70` is called 50
   times a second.
 * **Closing the window** ends the program.
+* Some old utilities call `appl_init` and open a blank, borderless window
+  over the whole desk to keep GEM off the screen, then draw on the screen
+  themselves. That window is not shown; the ST screen is.
 
 ### Stuck and crashed programs
 

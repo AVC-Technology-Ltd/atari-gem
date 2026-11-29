@@ -68,6 +68,7 @@ struct machine {
 	bool in_os;               /* inside a TOS call */
 	uint64_t last_os_ms;      /* when the last TOS call ended */
 	uint32_t last_io;         /* last hardware register read, for reports */
+	uint32_t bus_error_addr;  /* where the last bus error was */
 };
 
 extern struct machine M;

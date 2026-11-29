@@ -189,13 +189,44 @@ size_t mem_strcpy_from(char *dst, size_t size, uint32_t a)
 	return i;
 }
 
+/* Would this access give a bus error on an ST (with TOS 2.06 in ROM at
+ * $E00000)? Programs probe hardware and memory this way, with their own
+ * bus error handler, and a program that jumps into nowhere stops at once
+ * instead of running through empty memory. */
+static bool bus_error(uint32_t a, bool write)
+{
+	a &= 0xFFFFFF;
+	if (a < M.ram_size)
+		/* the first 2 KB are the supervisor's only */
+		return a < 0x800 && !(m68k_get_reg(NULL, M68K_REG_SR) & 0x2000);
+	if (a >= IO_BASE)
+		return false;                 /* hardware: lenient */
+	if (a >= ROM_BASE && a < 0xE40000)
+		return write;                 /* TOS ROM: reads only */
+	if (a >= 0xFA0000 && a < 0xFC0000)
+		return write;                 /* cartridge: reads only */
+	return true;                      /* nothing there */
+}
+
+/* The 68000's own accesses (not TOS's, which is C here) can take a bus
+ * error; the exception does not return here. */
+static void check_bus(uint32_t a, uint32_t len, bool write)
+{
+	if (M.in_os || !M.running)
+		return;
+	if (bus_error(a, write) || (len > 1 && bus_error(a + len - 1, write))) {
+		M.bus_error_addr = a & 0xFFFFFF;
+		m68k_pulse_bus_error_at(a, write);
+	}
+}
+
 /* Musashi's memory callbacks */
-unsigned int m68k_read_memory_8(unsigned int a) { return mem_r8(a); }
-unsigned int m68k_read_memory_16(unsigned int a) { return mem_r16(a); }
-unsigned int m68k_read_memory_32(unsigned int a) { return mem_r32(a); }
-void m68k_write_memory_8(unsigned int a, unsigned int v) { mem_w8(a, (uint8_t)v); }
-void m68k_write_memory_16(unsigned int a, unsigned int v) { mem_w16(a, (uint16_t)v); }
-void m68k_write_memory_32(unsigned int a, unsigned int v) { mem_w32(a, v); }
+unsigned int m68k_read_memory_8(unsigned int a) { check_bus(a, 1, false); return mem_r8(a); }
+unsigned int m68k_read_memory_16(unsigned int a) { check_bus(a, 2, false); return mem_r16(a); }
+unsigned int m68k_read_memory_32(unsigned int a) { check_bus(a, 4, false); return mem_r32(a); }
+void m68k_write_memory_8(unsigned int a, unsigned int v) { check_bus(a, 1, true); mem_w8(a, (uint8_t)v); }
+void m68k_write_memory_16(unsigned int a, unsigned int v) { check_bus(a, 2, true); mem_w16(a, (uint16_t)v); }
+void m68k_write_memory_32(unsigned int a, unsigned int v) { check_bus(a, 4, true); mem_w32(a, v); }
 unsigned int m68k_read_disassembler_8(unsigned int a) { return mem_r8(a); }
 unsigned int m68k_read_disassembler_16(unsigned int a) { return mem_r16(a); }
 unsigned int m68k_read_disassembler_32(unsigned int a) { return mem_r32(a); }
@@ -410,8 +441,13 @@ static void crash(int vector)
 		pc = mem_r32(sp + 10);
 	else
 		pc = mem_r32(sp + 2);
-	tos_log("the program crashed: %d bombs (%s) at $%06X",
-		vector, crash_names[vector - 2], pc);
+	pc &= 0xFFFFFF;    /* the 68000 has 24 address lines */
+	if (vector == 2)
+		tos_log("the program crashed: 2 bombs (bus error) at $%06X, "
+			"accessing $%06X", pc, M.bus_error_addr);
+	else
+		tos_log("the program crashed: %d bombs (%s) at $%06X",
+			vector, crash_names[vector - 2], pc);
 	gem_crash_alert(gemrun_program_name(), vector, crash_names[vector - 2], pc);
 	machine_exit(-vector);
 }

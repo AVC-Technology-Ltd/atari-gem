@@ -103,6 +103,30 @@ void gem_post_msg(int type, int handle, int x, int y, int w, int h)
 	gem_post(&e);
 }
 
+/* Set the program's pending input aside while gemrun asks something of
+ * its own (the stuck and crash alerts), so that keys meant for the program
+ * do not answer it, and give it back afterwards. */
+static struct gem_ev stash[QLEN];
+static int nstash;
+
+void gem_queue_stash(void)
+{
+	nstash = 0;
+	while (qlen) {
+		stash[nstash++] = queue[qhead];
+		qhead = (qhead + 1) % QLEN;
+		qlen--;
+	}
+}
+
+void gem_queue_unstash(void)
+{
+	qhead = qlen = 0;
+	for (int i = 0; i < nstash; i++)
+		queue[qlen++] = stash[i];
+	nstash = 0;
+}
+
 bool gem_peek(enum gem_ev_type type, struct gem_ev *out, bool remove)
 {
 	for (int i = 0; i < qlen; i++) {
@@ -625,7 +649,7 @@ static void fix_size(struct gwindow *w)
 
 void wl_window_map(struct gwindow *w)
 {
-	if (!connected || w->surface)
+	if (!connected || w->surface || screen_absorbs(w))
 		return;
 	w->surface = wl_compositor_create_surface(compositor);
 	w->xdg_surface = xdg_wm_base_get_xdg_surface(wm_base, w->surface);
@@ -634,7 +658,15 @@ void wl_window_map(struct gwindow *w)
 	xdg_toplevel_add_listener(w->toplevel, &top_listener, w);
 	xdg_toplevel_set_app_id(w->toplevel, "gemrun");
 	if (w->dialog && !w->console) {
-		struct gwindow *parent = top_window();
+		struct gwindow *parent = NULL;
+		for (int i = 0; i < MAX_WINDOWS && !parent; i++)
+			if (gem_windows[i].used && gem_windows[i].activated &&
+					gem_windows[i].toplevel && &gem_windows[i] != w)
+				parent = &gem_windows[i];
+		if (!parent)
+			parent = top_window();
+		if (!parent || !parent->toplevel)
+			parent = screen_window();
 		if (parent && parent->toplevel)
 			xdg_toplevel_set_parent(w->toplevel, parent->toplevel);
 	}

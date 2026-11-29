@@ -8,9 +8,14 @@
  * Getbpb, then waits for a key. S makes it hang (a tight loop with no TOS
  * calls), for testing the "not responding" alert; any other key quits.
  * With W on its command line it first writes the boot sector back with
- * Flopwr, its OEM name changed to GEMDESK, for the tests to look for.
+ * Flopwr, its OEM name changed to GEMDESK, for the tests to look for. With
+ * G it first does what some old utilities do: appl_init, and a blank
+ * borderless window over the whole desk to keep GEM off the screen. With J
+ * it ends by jumping to an address where there is no memory, which on an
+ * ST is a bus error (2 bombs).
  */
 #include "osbind.h"
+#include "gembind.h"
 
 #define Crawcin()  TRAP_W(1, 0x07)
 #define Logbase()  TRAP_W(14, 3)
@@ -77,8 +82,23 @@ static long le16(int off)
 	return p[0] | p[1] << 8;
 }
 
+static int has_arg(char c)
+{
+	for (int i = 1; i <= _basepage[0x80] && _basepage[0x80 + i]; i++)
+		if (_basepage[0x80 + i] == c)
+			return 1;
+	return 0;
+}
+
 int main(void)
 {
+	if (has_arg('G')) {
+		short x, y, w, h;
+		appl_init();
+		wind_get(0, 4, &x, &y, &w, &h);
+		short win = wind_create(0, x, y, w, h);
+		wind_open(win, x, y, w, h);
+	}
 	Cconws("\033E\033f\033p GEM Desktop screen test \033q\r\n\r\n");
 	Cconws("This text comes through the TOS console (VT52).\r\n");
 	Cconws("The pattern below is written straight into screen memory.\r\n");
@@ -90,7 +110,7 @@ int main(void)
 
 	Cconws("\033Y\052\040");   /* row 10, column 0 */
 	long r = flop(8, boot, 0, 1, 0, 0, 1);
-	if (r == 0 && _basepage[0x80] && _basepage[0x81] == 'W') {
+	if (r == 0 && has_arg('W')) {
 		static const char oem[] = "GEMDESK";
 		for (int i = 0; i < 6; i++)
 			boot[2 + i] = oem[i];
@@ -129,6 +149,8 @@ int main(void)
 		for (;;)
 			__asm__ volatile("nop");
 	}
+	if (has_arg('J'))
+		((void (*)(void))0x19000F4)();
 	Cconws("\r\nBye.\r\n");
 	return 0;
 }
