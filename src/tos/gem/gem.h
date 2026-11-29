@@ -48,6 +48,7 @@ struct gwindow {
 	bool used, open;
 	int handle;               /* AES handle; 0 for a dialog */
 	bool dialog;
+	bool console;             /* the ST screen window (screen.c) */
 	uint16_t kind;
 	struct grect cur;         /* border rectangle, screen coordinates */
 	struct grect prev, full;
@@ -88,6 +89,10 @@ void wl_wait(int timeout_ms);
 void wl_menu_set(void);          /* send the current menu tree */
 void wl_menu_activate(void);
 uint32_t now_ms32(void);
+/* Where the pointer is over window w, in its surface's coordinates. */
+bool wl_pointer_in(const struct gwindow *w, double *x, double *y);
+void wl_cursor_update(void);     /* after screen_hides_cursor() changes */
+bool screen_hides_cursor(void);  /* screen.c */
 
 /* Pointer and keyboard state, in screen coordinates. */
 extern int mouse_x, mouse_y, mouse_buttons, kbd_state;
@@ -128,6 +133,7 @@ cairo_pattern_t *vdi_fill_pattern(int interior, int style, double r,
 /* ---- aes.c ---- */
 void aes_call(uint32_t pb);
 void aes_reset(void);
+bool aes_app_inited(void);      /* has the program called appl_init? */
 struct gwindow *window_by_handle(int h);
 struct gwindow *top_window(void);
 extern struct gwindow *redraw_hint;   /* window last sent WM_REDRAW */

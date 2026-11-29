@@ -509,7 +509,9 @@ static void top_close(void *data, struct xdg_toplevel *t)
 {
 	(void)t;
 	struct gwindow *w = data;
-	if (w->dialog)
+	if (w->console)
+		screen_window_closed();
+	else if (w->dialog)
 		dialog_close_asked = true;
 	else
 		gem_post_msg(WM_CLOSED, w->handle, 0, 0, 0, 0);
@@ -631,7 +633,7 @@ void wl_window_map(struct gwindow *w)
 	w->toplevel = xdg_surface_get_toplevel(w->xdg_surface);
 	xdg_toplevel_add_listener(w->toplevel, &top_listener, w);
 	xdg_toplevel_set_app_id(w->toplevel, "gemrun");
-	if (w->dialog) {
+	if (w->dialog && !w->console) {
 		struct gwindow *parent = top_window();
 		if (parent && parent->toplevel)
 			xdg_toplevel_set_parent(w->toplevel, parent->toplevel);
@@ -686,8 +688,18 @@ static struct wl_surface *pointer_surface;
 static uint32_t last_press_ms;
 static int last_press_x, last_press_y;
 
+static double ptr_sx, ptr_sy;
+static uint32_t enter_serial;
+
 static void set_cursor(uint32_t serial)
 {
+	/* A program that draws its own mouse pointer on the ST screen gets
+	 * no second one on top. */
+	struct gwindow *w = window_for_surface(pointer_surface);
+	if (w && w->console && screen_hides_cursor()) {
+		wl_pointer_set_cursor(pointer, serial, NULL, 0, 0);
+		return;
+	}
 	if (!cursor_theme)
 		return;
 	struct wl_cursor *c = wl_cursor_theme_get_cursor(cursor_theme, "left_ptr");
@@ -703,13 +715,27 @@ static void set_cursor(uint32_t serial)
 		(int32_t)img->hotspot_x, (int32_t)img->hotspot_y);
 }
 
-static double ptr_sx, ptr_sy;
+bool wl_pointer_in(const struct gwindow *w, double *x, double *y)
+{
+	if (!w || !w->surface || pointer_surface != w->surface)
+		return false;
+	*x = ptr_sx;
+	*y = ptr_sy;
+	return true;
+}
+
+void wl_cursor_update(void)
+{
+	if (pointer && pointer_surface)
+		set_cursor(enter_serial);
+}
 
 static void ptr_enter(void *d, struct wl_pointer *p, uint32_t serial,
 	struct wl_surface *s, wl_fixed_t x, wl_fixed_t y)
 {
 	(void)d; (void)p;
 	pointer_surface = s;
+	enter_serial = serial;
 	ptr_sx = wl_fixed_to_double(x);
 	ptr_sy = wl_fixed_to_double(y);
 	struct gwindow *w = window_for_surface(s);

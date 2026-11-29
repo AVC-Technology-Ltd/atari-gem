@@ -11,6 +11,7 @@
 #include <strings.h>
 
 #include "floppy.h"
+#include "runlock.h"
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -531,20 +532,41 @@ static void run_atari_program(struct server *s, const char *path)
 {
 	char cmd[4096], gemrun[PATH_MAX];
 	find_gemrun(gemrun, sizeof(gemrun));
-	/* A program on an opened floppy image sees the disk as A:, and the
+	const char *ext = strrchr(path, '.');
+	bool windowed = ext && (strcasecmp(ext, ".prg") == 0 ||
+		strcasecmp(ext, ".app") == 0 || strcasecmp(ext, ".gtp") == 0);
+
+	/* Double-clicking a program that is already open does not start a
+	 * second copy. */
+	char real[PATH_MAX];
+	if (windowed && realpath(path, real) && runlock_held(real)) {
+		char text[400];
+		snprintf(text, sizeof(text), "%s is already running.", fs_basename(path));
+		alert_show(s, 'i', "Atari Program", text, "OK", ALERT_NONE);
+		return;
+	}
+
+	/* A program on an opened floppy image sees the disk as A: (its files,
+	 * and its sectors for programs that read the disk directly), and the
 	 * folder holding the image as C:. */
-	char a_map[PATH_MAX + 4] = "", c_dir[PATH_MAX] = "";
+	char a_map[PATH_MAX + 4] = "", r_map[PATH_MAX + 4] = "", c_dir[PATH_MAX] = "";
 	const char *root = disk_root_for_dir(path);
 	if (root) {
+		disk_sync(s, root);    /* so the sectors match the files */
 		snprintf(a_map, sizeof(a_map), "A=%s", root);
+		snprintf(r_map, sizeof(r_map), "A=%s", disk_image_for_dir(path));
 		fs_parent(disk_image_for_dir(path), c_dir, sizeof(c_dir));
 	}
-	char *argv[8];
+	char *argv[12];
 	int argc = 0;
 	argv[argc++] = gemrun;
+	if (windowed)
+		argv[argc++] = "-w";
 	if (root) {
 		argv[argc++] = "-d";
 		argv[argc++] = a_map;
+		argv[argc++] = "-r";
+		argv[argc++] = r_map;
 		argv[argc++] = "-C";
 		argv[argc++] = c_dir;
 	}
@@ -552,10 +574,9 @@ static void run_atari_program(struct server *s, const char *path)
 	argv[argc] = NULL;
 
 	/* GEM programs (.PRG, .APP, .GTP) open their own windows on the
-	 * desktop; TOS ones (.TOS, .TTP) talk to a terminal. */
-	const char *ext = strrchr(path, '.');
-	if (ext && (strcasecmp(ext, ".prg") == 0 || strcasecmp(ext, ".app") == 0 ||
-			strcasecmp(ext, ".gtp") == 0)) {
+	 * desktop, and so does the screen of any that turn out not to use
+	 * GEM; TOS ones (.TOS, .TTP) talk to a terminal. */
+	if (windowed) {
 		spawn_argv(argv);
 		return;
 	}

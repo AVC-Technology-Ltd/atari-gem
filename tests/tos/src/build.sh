@@ -31,7 +31,7 @@ link() {
 for s in crt0.S hello.S crash.S; do
 	$CC $CFLAGS -Wa,--noexecstack -c -o "$tmp/${s%.S}.o" "$s"
 done
-for c in tostest.c greet.c gemtest.c save.c; do
+for c in tostest.c greet.c gemtest.c save.c scrtest.c colour.c; do
 	$CC $CFLAGS -c -o "$tmp/${c%.c}.o" "$c"
 done
 link HELLO.TOS "$tmp/hello.o"
@@ -40,4 +40,6 @@ link TOSTEST.TOS "$tmp/crt0.o" "$tmp/tostest.o"
 link GREET.TOS "$tmp/crt0.o" "$tmp/greet.o"
 link SAVE.TOS "$tmp/crt0.o" "$tmp/save.o"
 link GEMTEST.PRG "$tmp/crt0.o" "$tmp/gemtest.o"
+link SCRTEST.PRG "$tmp/crt0.o" "$tmp/scrtest.o"
+link COLOUR.PRG "$tmp/crt0.o" "$tmp/colour.o"
 python3 ./mkrsc.py ../GEMTEST.RSC

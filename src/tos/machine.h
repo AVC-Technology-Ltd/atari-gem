@@ -28,6 +28,10 @@
 #define SYS_BASEPAGE     0x2000u          /* parent of the first program */
 #define SSP_TOP          0x8000u          /* supervisor stack grows down */
 #define MEMBOT           0x8000u
+#define BPB_AREA         0x1A00u          /* Getbpb answers, 32 bytes a drive */
+#define IKBD_PACKET      0x1B00u          /* mouse packet for the mouse vector */
+#define IKBD_BUSY        0x1B04u          /* set while the vector runs */
+#define IKBD_ROUTINE     (ROM_BASE + 0x400u)
 
 /* Stubs in the fake ROM, 4 bytes each: ILLEGAL, RTE. */
 enum stub {
@@ -56,6 +60,14 @@ struct machine {
 	bool running;
 	int exit_code;
 	uint64_t start_ms;
+	uint32_t phys;            /* screen memory being shown (Setscreen) */
+	int rez;                  /* 0 low 320x200x16, 1 medium 640x200x4, 2 high */
+	uint16_t palette[16];     /* ST/STE colours, $0RGB */
+	bool rez_changed;
+	bool screen_dirty;        /* the program wrote to screen memory */
+	bool in_os;               /* inside a TOS call */
+	uint64_t last_os_ms;      /* when the last TOS call ended */
+	uint32_t last_io;         /* last hardware register read, for reports */
 };
 
 extern struct machine M;
@@ -83,9 +95,13 @@ void machine_start_child(uint32_t bp);
 uint32_t frame_size(void);
 /* Stop at the end of the current instruction with this exit code. */
 void machine_exit(int code);
+/* End the current slice of 68000 time after this instruction (so that
+ * interrupts and windows get their turn). */
+void machine_yield(void);
 
 /* 200 Hz tick count since start, like _hz_200. */
 uint32_t machine_hz200(void);
+uint64_t machine_now_ms(void);
 
 /* Arguments of the TOS call being handled: the word/long at byte offset
  * `off` from the caller's stack pointer (offset 0 is the function number). */
@@ -94,6 +110,13 @@ uint32_t arg_l(int off);
 /* Make the call return from a different place, with a frame for RTE. */
 uint32_t caller_sp(void);
 bool caller_was_super(void);
+
+/* Called between slices of 68000 time and while TOS waits. */
+void machine_idle(void);
+/* Interrupts, as the ST's hardware would raise them. False if the CPU
+ * has them masked or one is still being handled. */
+bool machine_mouse_packet(uint8_t header, int dx, int dy);
+void machine_vbl(void);
 
 void tos_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 

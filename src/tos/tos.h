@@ -98,6 +98,28 @@ bool con_in_ready(void);
 uint32_t con_in(void);
 void con_flush(void);
 
+/* Programs started from the desktop (gemrun -w) have no terminal: their
+ * console and screen memory are shown in a window (gem/screen.c). */
+extern bool screen_window_mode;
+bool screen_putc(uint8_t c);              /* false: no window to put it in */
+bool screen_key(uint32_t *key, int timeout_ms);   /* scancode<<16 | ascii */
+int screen_shift_state(void);             /* Kbshift bits */
+void screen_set_rez(int rez);             /* Setscreen's resolution */
+void screen_window_closed(void);
+/* Wayland upkeep between slices of 68000 time, and alerts. */
+bool wl_present(void);
+void gem_idle(void);
+bool gem_stuck_alert(const char *name, unsigned secs);   /* true: Wait */
+void gem_crash_alert(const char *name, int bombs, const char *what, uint32_t pc);
+const char *gemrun_program_name(void);
+
+/* main.c: floppy images behind drives, for direct sector access. Errors
+ * are BIOS ones (EDRVNR, -8 sector not found, -13 write protected). */
+int32_t disk_rw(int drive, bool write, uint32_t buf, uint32_t sector, uint32_t count);
+int32_t disk_fill(int drive, uint32_t sector, uint32_t count, uint8_t value);
+bool disk_geometry(int drive, int *sides, int *tracks, int *spt);
+uint32_t disk_bpb(int drive);
+
 /* bios.c */
 int32_t bios_call(void);
 int32_t xbios_call(void);

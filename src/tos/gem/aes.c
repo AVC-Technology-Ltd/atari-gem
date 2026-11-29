@@ -42,6 +42,11 @@ void aes_reset(void)
 
 /* ---- windows ---- */
 
+bool aes_app_inited(void)
+{
+	return app_inited;
+}
+
 struct gwindow *window_by_handle(int h)
 {
 	for (int i = 0; i < MAX_WINDOWS; i++)

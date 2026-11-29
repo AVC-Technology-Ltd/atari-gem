@@ -484,6 +484,7 @@ void disks_close_all(struct server *s);
 const char *disk_image_for_dir(const char *path);   /* NULL if not on one */
 const char *disk_root_for_dir(const char *path);
 bool disk_is_read_only(const char *dir);
+void disk_sync(struct server *s, const char *root);  /* save changes now */
 
 /* drag.c */
 void drag_begin_desktop(struct server *s, int index, double x, double y);

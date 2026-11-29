@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+#include <fcntl.h>
 #include <getopt.h>
 #include <signal.h>
 #include <stdio.h>
@@ -32,6 +33,23 @@ static void usage(const char *argv0)
 		"  -v          verbose logging\n", argv0);
 }
 
+/* In a child about to run a program: give it a clean start. Signals we
+ * ignore (SIGPIPE) or block would otherwise stay so in the new program,
+ * and our input is no business of its. */
+static void child_reset(void)
+{
+	sigset_t none;
+	sigemptyset(&none);
+	sigprocmask(SIG_SETMASK, &none, NULL);
+	signal(SIGPIPE, SIG_DFL);
+	signal(SIGHUP, SIG_DFL);
+	int fd = open("/dev/null", O_RDONLY);
+	if (fd > 0) {
+		dup2(fd, STDIN_FILENO);
+		close(fd);
+	}
+}
+
 void spawn(const char *cmd)
 {
 	if (!cmd || !cmd[0])
@@ -41,6 +59,7 @@ void spawn(const char *cmd)
 		setsid();
 		/* double fork so we never collect zombies */
 		if (fork() == 0) {
+			child_reset();
 			execl("/bin/sh", "/bin/sh", "-c", cmd, (char *)NULL);
 			_exit(127);
 		}
@@ -56,6 +75,7 @@ void spawn_argv(char *const argv[])
 	if (pid == 0) {
 		setsid();
 		if (fork() == 0) {
+			child_reset();
 			execvp(argv[0], argv);
 			_exit(127);
 		}

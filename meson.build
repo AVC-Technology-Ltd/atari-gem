@@ -74,6 +74,7 @@ if have_gem
 		'src/tos/gem/vdi.c',
 		'src/tos/gem/aes.c',
 		'src/tos/gem/objc.c',
+		'src/tos/gem/screen.c',
 	]
 	gemrun_deps += gem_client_deps
 	gemrun_deps += cc.find_library('m', required: false)
@@ -169,12 +170,6 @@ test_fs = executable('test_fs', 'tests/test_fs.c', link_with: fs_lib,
 	include_directories: include_directories('src'))
 test('fs', test_fs)
 
-if have_gem
-	test('gem', find_program('tests/tos/run-gem-test.sh'),
-		args: [gemdesk, meson.current_build_dir() / 'gemrun'],
-		depends: gemdesk, timeout: 60)
-endif
-
 # Development helper for driving the pointer in tests and screenshots.
 wayland_client = dependency('wayland-client', required: false)
 if wayland_client.found()
@@ -188,6 +183,17 @@ if wayland_client.found()
 			output: '@BASENAME@-protocol.c',
 			command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'])
 	endforeach
-	executable('gem-pointer', 'tools/gem-pointer.c', vptr_src,
+	gem_pointer = executable('gem-pointer', 'tools/gem-pointer.c', vptr_src,
 		dependencies: [wayland_client, xkbcommon])
+endif
+
+if have_gem
+	gem_test_args = [gemdesk, meson.current_build_dir() / 'gemrun']
+	gem_test_deps = [gemdesk]
+	if wayland_client.found()
+		gem_test_args += gem_pointer
+		gem_test_deps += gem_pointer
+	endif
+	test('gem', find_program('tests/tos/run-gem-test.sh'),
+		args: gem_test_args, depends: gem_test_deps, timeout: 90)
 endif
