@@ -26,6 +26,7 @@ enum fs_kind {
 	KIND_TRASH,
 	KIND_TRASH_FULL,
 	KIND_PROGRAMS,
+	KIND_FLOPPY,        /* an Atari floppy image: .st, .msa, .dim */
 };
 
 enum sort_key { SORT_NAME, SORT_DATE, SORT_SIZE, SORT_TYPE };

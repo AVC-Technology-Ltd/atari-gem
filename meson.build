@@ -13,6 +13,14 @@ add_project_arguments([
 
 cc = meson.get_compiler('c')
 
+# Atari floppy images (.ST, .MSA, .DIM), shared by gemrun, the desktop and
+# gemdisk.
+floppy_lib = static_library('gemfloppy', 'src/floppy.c')
+floppy_inc = include_directories('src')
+executable('gemdisk', 'src/gemdisk.c', link_with: floppy_lib, install: true)
+test('floppy', executable('test_floppy', 'tests/test_floppy.c',
+	link_with: floppy_lib, include_directories: floppy_inc))
+
 # gemrun runs Atari ST programs: Musashi for the 68000, TOS in C.
 subdir('third_party/musashi')
 gemrun_src = [
@@ -73,8 +81,8 @@ if have_gem
 endif
 
 executable('gemrun', gemrun_src,
-	link_with: musashi_lib,
-	include_directories: musashi_inc,
+	link_with: [musashi_lib, floppy_lib],
+	include_directories: [musashi_inc, floppy_inc],
 	dependencies: gemrun_deps,
 	c_args: gemrun_args,
 	install: true,
@@ -141,11 +149,12 @@ gemdesk = executable('gemdesk',
 	'src/desktop.c',
 	'src/menubar.c',
 	'src/gemmenu.c',
+	'src/disks.c',
 	'src/folder.c',
 	'src/alert.c',
 	'src/drag.c',
 	protocol_sources,
-	link_with: fs_lib,
+	link_with: [fs_lib, floppy_lib],
 	dependencies: [wlroots, wayland_server, xkbcommon, cairo, pangocairo,
 		pixman, libdrm, math],
 	install: true,

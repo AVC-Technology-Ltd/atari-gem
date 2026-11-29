@@ -76,6 +76,7 @@ static int on_tick(void *data)
 	menubar_tick(s);
 	desktop_rescan(s);
 	folder_poll(s);
+	disks_poll(s);
 	wl_event_source_timer_update(s->tick, 1000);
 	return 0;
 }
@@ -171,6 +172,7 @@ int main(int argc, char *argv[])
 	wl_display_run(s.display);
 
 	config_save(&s.cfg);
+	disks_close_all(&s);
 	wl_display_destroy_clients(s.display);
 	wl_display_destroy(s.display);
 	return 0;

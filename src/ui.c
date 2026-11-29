@@ -425,6 +425,28 @@ static void icon_trash(cairo_t *cr, bool full, struct rgb f, struct rgb ink,
 	cairo_stroke(cr);
 }
 
+/* a 3.5" floppy: shutter, label and notch */
+static void icon_floppy(cairo_t *cr, struct rgb f, struct rgb ink, struct rgb acc)
+{
+	cairo_move_to(cr, 7, 6);
+	cairo_line_to(cr, 37, 6);
+	cairo_line_to(cr, 42, 11);
+	cairo_line_to(cr, 42, 42);
+	cairo_line_to(cr, 7, 42);
+	cairo_close_path(cr);
+	fill_stroke(cr, f, ink);
+	cairo_rectangle(cr, 14, 6, 19, 12);
+	fill_stroke(cr, acc, ink);
+	cairo_rectangle(cr, 26, 8.5, 4, 7);
+	fill_stroke(cr, f, ink);
+	rrect(cr, 12, 24, 25, 18, 1.5);
+	fill_stroke(cr, f, ink);
+	cairo_set_line_width(cr, 1.5);
+	cairo_move_to(cr, 16, 30); cairo_line_to(cr, 33, 30);
+	cairo_move_to(cr, 16, 35); cairo_line_to(cr, 29, 35);
+	cairo_stroke(cr);
+}
+
 static void icon_programs(cairo_t *cr, struct rgb f, struct rgb ink, struct rgb acc)
 {
 	for (int i = 0; i < 4; i++) {
@@ -456,6 +478,7 @@ void ui_icon(cairo_t *cr, enum fs_kind kind, double x, double y, double size,
 	case KIND_TRASH: icon_trash(cr, false, fill, line, acc); break;
 	case KIND_TRASH_FULL: icon_trash(cr, true, fill, line, acc); break;
 	case KIND_PROGRAMS: icon_programs(cr, fill, line, acc); break;
+	case KIND_FLOPPY: icon_floppy(cr, fill, line, acc); break;
 	default: icon_file(cr, kind, fill, line, acc); break;
 	}
 	cairo_restore(cr);
