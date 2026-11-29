@@ -141,6 +141,9 @@ as a window. Writing back rebuilds the disk's FAT and folders from that
 folder, keeping the boot sector and volume label, and saves the image in
 its own format. A disk that would be too full is left unchanged.
 
+`tests/tos/DEMO.MSA` is a sample disk to try: it holds `GEMTEST.PRG`, a few
+small TOS programs and a `README.TXT`, all built from this repository.
+
 ![A floppy image opened on the desktop](screenshots/floppy-image.png)
 
 ### The console

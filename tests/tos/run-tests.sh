@@ -58,6 +58,12 @@ if [ -x "$GEMDISK" ]; then
 	out=$(cat "$WORK/back/SAVED.TXT" 2>&1); code=$?
 	expect "file written to the image is kept" 0 $code "$out" "kept on disk"
 
+	cp "$HERE/DEMO.MSA" "$WORK/DEMO.MSA"
+	out=$("$GEMRUN" -a "$WORK/DEMO.MSA" 'A:\HELLO.TOS' </dev/null 2>&1); code=$?
+	expect "sample disk DEMO.MSA" 0 $code "$out" "Hello, Atari world!"
+	out=$("$GEMRUN" "$WORK/DEMO.MSA" </dev/null 2>&1); code=$?
+	expect "a disk with several programs lists them" 2 $code "$out" "GEMTEST.PRG"
+
 	chmod 444 "$WORK/TEST.MSA"
 	out=$("$GEMRUN" "$WORK/TEST.MSA" again </dev/null 2>&1); code=$?
 	expect "read-only image is left alone" 0 $code "$out" "read-only"
