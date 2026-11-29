@@ -4,6 +4,7 @@
  * closes the window once you are back where you started.
  */
 #define _GNU_SOURCE
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -481,13 +482,36 @@ static bool is_atari_program(const char *path)
 /* Atari programs run under gemrun in a terminal, which stays open at the
  * end so their last words can be read. GEM programs get their own windows
  * in a later version. */
+/* gemrun sits next to gemdesk, both in the build folder and once installed;
+ * fall back to the PATH. */
+static void find_gemrun(char *out, size_t size)
+{
+	char self[PATH_MAX];
+	ssize_t n = readlink("/proc/self/exe", self, sizeof(self) - 1);
+	if (n > 0) {
+		self[n] = 0;
+		char *slash = strrchr(self, '/');
+		if (slash) {
+			*slash = 0;
+			snprintf(out, size, "%s/gemrun", self);
+			if (access(out, X_OK) == 0)
+				return;
+		}
+	}
+	snprintf(out, size, "gemrun");
+}
+
 static void run_atari_program(struct server *s, const char *path)
 {
-	char cmd[4096];
+	char cmd[4096], gemrun[PATH_MAX];
+	find_gemrun(gemrun, sizeof(gemrun));
 	snprintf(cmd, sizeof(cmd), "%s -e sh -c ", s->cfg.terminal);
-	if (!sh_quote(cmd, sizeof(cmd), "gemrun \"$0\"; echo; "
+	if (!sh_quote(cmd, sizeof(cmd), "\"$0\" \"$1\"; echo; "
 			"printf 'Press Return to close.'; read x") ||
 			strlen(cmd) + 2 >= sizeof(cmd))
+		return;
+	strcat(cmd, " ");
+	if (!sh_quote(cmd, sizeof(cmd), gemrun) || strlen(cmd) + 2 >= sizeof(cmd))
 		return;
 	strcat(cmd, " ");
 	if (!sh_quote(cmd, sizeof(cmd), path))
