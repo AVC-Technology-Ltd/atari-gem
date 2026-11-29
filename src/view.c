@@ -71,6 +71,20 @@ static void draw_close_box(cairo_t *cr, double x, double y, bool active)
 	cairo_stroke(cr);
 }
 
+/* A window that keeps one size (min = max) has no full box. */
+static bool has_full_box(struct gwin *win)
+{
+	if (win->type == GWIN_ALERT)
+		return false;
+	if (win->type == GWIN_CLIENT && win->xdg) {
+		struct wlr_xdg_toplevel_state *st = &win->xdg->current;
+		if (st->min_width > 0 && st->min_width == st->max_width &&
+				st->min_height > 0 && st->min_height == st->max_height)
+			return false;
+	}
+	return true;
+}
+
 static void draw_full_box(cairo_t *cr, double x, double y, bool active, bool max)
 {
 	cairo_rectangle(cr, x + 0.5, y + 0.5, 17, 17);
@@ -127,7 +141,7 @@ void gwin_redraw_frame(struct gwin *win)
 	/* title bar: close box, title, full box */
 	double by = BORDER + (TITLE_H - 18) / 2.0;
 	draw_close_box(cr, BORDER + 5, by, win->active);
-	if (win->type != GWIN_ALERT)
+	if (has_full_box(win))
 		draw_full_box(cr, fb.width - BORDER - 5 - 18, by, win->active,
 			win->maximized);
 
@@ -182,6 +196,27 @@ void gwin_set_title(struct gwin *win, const char *title)
 	gwin_redraw_frame(win);
 }
 
+/* Client windows that belong to another (dialogs, with xdg set_parent). */
+static struct gwin *client_parent(struct gwin *win)
+{
+	if (win->type != GWIN_CLIENT || !win->xdg || !win->xdg->parent)
+		return NULL;
+	struct gwin *w;
+	wl_list_for_each(w, &win->server->windows, link)
+		if (w->type == GWIN_CLIENT && w->xdg == win->xdg->parent)
+			return w;
+	return NULL;
+}
+
+static struct gwin *client_child(struct gwin *win)
+{
+	struct gwin *w;
+	wl_list_for_each(w, &win->server->windows, link)
+		if (w != win && w->mapped && client_parent(w) == win)
+			return w;
+	return NULL;
+}
+
 void gwin_raise(struct gwin *win)
 {
 	wl_list_remove(&win->link);
@@ -213,11 +248,16 @@ void gwin_focus(struct gwin *win)
 	struct server *s = win ? win->server : NULL;
 	if (!win)
 		return;
+	/* A window with a dialog open hands the focus to the dialog, which
+	 * stays in front of it, as GEM's modal dialogs did. */
+	for (struct gwin *c; win->mapped && (c = client_child(win)); win = c)
+		gwin_raise(win);
 	if (s->focused && s->focused != win)
 		set_active(s->focused, false);
 	s->focused = win;
 	gwin_raise(win);
 	set_active(win, true);
+	menubar_sync(s);
 	if (win->type == GWIN_CLIENT && win->xdg) {
 		struct wlr_keyboard *kb = wlr_seat_get_keyboard(s->seat);
 		if (kb)
@@ -237,6 +277,8 @@ void gwin_unfocus(struct server *s)
 		set_active(s->focused, false);
 	s->focused = NULL;
 	wlr_seat_keyboard_clear_focus(s->seat);
+	s->menu_activated = NULL;   /* the desktop was clicked: its menus */
+	menubar_sync(s);
 }
 
 void focus_next(struct server *s)
@@ -262,6 +304,7 @@ static void focus_top(struct server *s, struct gwin *except)
 	}
 	s->focused = NULL;
 	wlr_seat_keyboard_clear_focus(s->seat);
+	menubar_sync(s);
 }
 
 void gwin_destroy(struct gwin *win)
@@ -456,7 +499,7 @@ static void classify(struct gwin *win, double x, double y, struct hit *hit)
 		double by = BORDER + (TITLE_H - 18) / 2.0;
 		if (fy >= by && fy < by + 18 && fx >= BORDER + 5 && fx < BORDER + 23)
 			hit->part = PART_CLOSE;
-		else if (win->type != GWIN_ALERT && fy >= by && fy < by + 18 &&
+		else if (has_full_box(win) && fy >= by && fy < by + 18 &&
 				fx >= fb.width - BORDER - 23 && fx < fb.width - BORDER - 5)
 			hit->part = PART_FULL;
 		else
@@ -546,7 +589,21 @@ static void client_map(struct wl_listener *l, void *data)
 	win->mapped = true;
 	wlr_scene_node_set_enabled(&win->tree->node, true);
 	client_update_geometry(win);
-	gwin_place(win->server, win);
+	struct gwin *parent = client_parent(win);
+	if (parent && parent->mapped) {
+		/* dialogs open centred over their window */
+		struct wlr_box pb = gwin_frame_box(parent), fb = gwin_frame_box(win);
+		struct wlr_box a = usable_area(win->server);
+		int x = pb.x + (pb.width - fb.width) / 2;
+		int y = pb.y + (pb.height - fb.height) / 2;
+		if (x + fb.width > a.x + a.width)
+			x = a.x + a.width - fb.width;
+		if (y + fb.height > a.y + a.height)
+			y = a.y + a.height - fb.height;
+		gwin_set_pos(win, x < a.x ? a.x : x, y < a.y ? a.y : y);
+	} else {
+		gwin_place(win->server, win);
+	}
 	gwin_focus(win);
 }
 

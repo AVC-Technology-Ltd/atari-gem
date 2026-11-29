@@ -4,9 +4,13 @@
  * closes the window once you are back where you started.
  */
 #define _GNU_SOURCE
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
+
+#include "floppy.h"
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -74,6 +78,24 @@ static struct wlr_box item_box(struct gwin *w, int i)
 /* the home folder shows as ~ */
 static void pretty_path(struct server *s, const char *path, char *out, size_t len)
 {
+	/* inside a floppy image: A:\FOLDER as an Atari would say it */
+	const char *root = disk_root_for_dir(path);
+	if (root) {
+		char atari[512];
+		snprintf(atari, sizeof(atari), "A:\\%s", path + strlen(root) +
+			(path[strlen(root)] == '/'));
+		for (char *p = atari; *p; p++)
+			if (*p == '/')
+				*p = '\\';
+		char home_img[1024];
+		const char *img = disk_image_for_dir(path);
+		if (fs_is_inside(img, s->home))
+			snprintf(home_img, sizeof(home_img), "~%s", img + strlen(s->home));
+		else
+			snprintf(home_img, sizeof(home_img), "%s", img);
+		snprintf(out, len, "%s on %s", atari, home_img);
+		return;
+	}
 	size_t n = strlen(s->home);
 	if (n > 1 && strncmp(path, s->home, n) == 0 && (path[n] == '/' || !path[n]))
 		snprintf(out, len, "~%s", path + n);
@@ -250,6 +272,12 @@ static void set_title_from_path(struct gwin *w)
 		title = "Trash";
 	else
 		title = fs_basename(f->path);
+	if (disk_is_read_only(f->path)) {
+		char ro[300];
+		snprintf(ro, sizeof(ro), "%s (read-only)", title);
+		gwin_set_title(w, ro);
+		return;
+	}
 	gwin_set_title(w, title);
 }
 
@@ -442,9 +470,120 @@ int folder_selection(struct gwin *w, char ***paths)
 	return n;
 }
 
+/* Append `in` to `out` in single quotes for /bin/sh. */
+static bool sh_quote(char *out, size_t size, const char *in)
+{
+	size_t n = strlen(out);
+	if (n + 1 >= size)
+		return false;
+	out[n++] = '\'';
+	for (; *in; in++) {
+		const char *piece = *in == '\'' ? "'\\''" : NULL;
+		size_t len = piece ? strlen(piece) : 1;
+		if (n + len + 2 >= size)
+			return false;
+		if (piece)
+			memcpy(out + n, piece, len);
+		else
+			out[n] = *in;
+		n += len;
+	}
+	out[n++] = '\'';
+	out[n] = 0;
+	return true;
+}
+
+static bool is_atari_program(const char *path)
+{
+	const char *dot = strrchr(path, '.');
+	static const char *exts[] = {"prg", "tos", "ttp", "app", "gtp", NULL};
+	if (!dot || strchr(dot, '/'))
+		return false;
+	for (int i = 0; exts[i]; i++)
+		if (strcasecmp(dot + 1, exts[i]) == 0)
+			return true;
+	return false;
+}
+
+/* Atari programs run under gemrun in a terminal, which stays open at the
+ * end so their last words can be read. GEM programs get their own windows
+ * in a later version. */
+/* gemrun sits next to gemdesk, both in the build folder and once installed;
+ * fall back to the PATH. */
+static void find_gemrun(char *out, size_t size)
+{
+	char self[PATH_MAX];
+	ssize_t n = readlink("/proc/self/exe", self, sizeof(self) - 1);
+	if (n > 0) {
+		self[n] = 0;
+		char *slash = strrchr(self, '/');
+		if (slash) {
+			*slash = 0;
+			snprintf(out, size, "%s/gemrun", self);
+			if (access(out, X_OK) == 0)
+				return;
+		}
+	}
+	snprintf(out, size, "gemrun");
+}
+
+static void run_atari_program(struct server *s, const char *path)
+{
+	char cmd[4096], gemrun[PATH_MAX];
+	find_gemrun(gemrun, sizeof(gemrun));
+	/* A program on an opened floppy image sees the disk as A:, and the
+	 * folder holding the image as C:. */
+	char a_map[PATH_MAX + 4] = "", c_dir[PATH_MAX] = "";
+	const char *root = disk_root_for_dir(path);
+	if (root) {
+		snprintf(a_map, sizeof(a_map), "A=%s", root);
+		fs_parent(disk_image_for_dir(path), c_dir, sizeof(c_dir));
+	}
+	char *argv[8];
+	int argc = 0;
+	argv[argc++] = gemrun;
+	if (root) {
+		argv[argc++] = "-d";
+		argv[argc++] = a_map;
+		argv[argc++] = "-C";
+		argv[argc++] = c_dir;
+	}
+	argv[argc++] = (char *)path;
+	argv[argc] = NULL;
+
+	/* GEM programs (.PRG, .APP, .GTP) open their own windows on the
+	 * desktop; TOS ones (.TOS, .TTP) talk to a terminal. */
+	const char *ext = strrchr(path, '.');
+	if (ext && (strcasecmp(ext, ".prg") == 0 || strcasecmp(ext, ".app") == 0 ||
+			strcasecmp(ext, ".gtp") == 0)) {
+		spawn_argv(argv);
+		return;
+	}
+	snprintf(cmd, sizeof(cmd), "%s -e sh -c ", s->cfg.terminal);
+	if (!sh_quote(cmd, sizeof(cmd), "\"$0\" \"$@\"; echo; "
+			"printf 'Press Return to close.'; read x"))
+		return;
+	for (int i = 0; i < argc; i++) {
+		if (strlen(cmd) + 2 >= sizeof(cmd))
+			return;
+		strcat(cmd, " ");
+		if (!sh_quote(cmd, sizeof(cmd), argv[i]))
+			return;
+	}
+	spawn(cmd);
+}
+
 void open_path(struct server *s, const char *path, enum fs_kind kind)
 {
 	size_t n = strlen(path);
+	if (is_atari_program(path)) {
+		run_atari_program(s, path);
+		return;
+	}
+	if (kind == KIND_FLOPPY || floppy_is_image_name(path)) {
+		disk_open(s, path);
+		return;
+	}
 	if (n > 8 && strcmp(path + n - 8, ".desktop") == 0) {
 		struct fs_entry app;
 		if (fs_parse_desktop_file(path, &app)) {

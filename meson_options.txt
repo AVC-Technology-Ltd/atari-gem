@@ -1,0 +1,3 @@
+option('desktop', type: 'boolean', value: true,
+	description: 'Build the GEM Desktop compositor (needs wlroots); off builds only gemrun')
+option('gem', type: 'feature', value: 'auto', description: 'Open GEM program windows on the desktop (needs Wayland client libraries)')

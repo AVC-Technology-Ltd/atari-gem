@@ -71,6 +71,10 @@ Things to try:
   empties it.
 - Type `foot` or `firefox` in the terminal to open more apps inside GEM.
 - **Options** changes the desk colour.
+- Run an Atari ST program. In the terminal, from the `atari-gem` folder:
+  `./build/gemrun tests/tos/HELLO.TOS`, or `./build/gemrun
+  tests/tos/TOSTEST.TOS` for a longer self-test. You can also double-click a
+  `.TOS` file in a folder window; the desktop finds `gemrun` next to itself.
 
 To stop it, close the window or press **Ctrl+Alt+Backspace** inside it.
 
