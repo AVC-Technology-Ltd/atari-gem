@@ -144,6 +144,7 @@ int main(int argc, char *argv[])
 	views_init(&s);
 	input_init(&s);
 	desktop_init(&s);
+	gem_menu_init(&s);
 	menubar_init(&s);
 
 	const char *socket = wl_display_add_socket_auto(s.display);

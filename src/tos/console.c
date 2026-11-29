@@ -19,7 +19,7 @@ static bool out_tty, in_tty, raw_on;
 static struct termios saved;
 
 /* Atari ST characters 0x80-0xFF. */
-static const char *const st_high[128] = {
+const char *const atari_utf8[128] = {
 	"Ç","ü","é","â","ä","à","å","ç","ê","ë","è","ï","î","ì","Ä","Å",
 	"É","æ","Æ","ô","ö","ò","û","ù","ÿ","Ö","Ü","¢","£","¥","ß","ƒ",
 	"á","í","ó","ú","ñ","Ñ","ª","º","¿","⌐","¬","½","¼","¡","«","»",
@@ -134,7 +134,7 @@ void con_out(uint8_t c)
 		return;
 	}
 	if (c >= 0x80) {
-		fputs(st_high[c - 0x80], stdout);
+		fputs(atari_utf8[c - 0x80], stdout);
 		return;
 	}
 	if (c == '\r') {

@@ -8,6 +8,9 @@
 #define _GNU_SOURCE
 #include "machine.h"
 #include "tos.h"
+#ifdef HAVE_GEM
+#include "gem/gem.h"
+#endif
 
 #include <ctype.h>
 #include <getopt.h>
@@ -18,6 +21,17 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+
+static char prog_path[PATH_MAX], prog_dir[PATH_MAX], prog_atari[PATH_MAX];
+
+/* For the AES: the running program as the host and as TOS see it. */
+const char *gemrun_program_dir(void) { return prog_dir; }
+const char *gemrun_program_atari_path(void) { return prog_atari; }
+const char *gemrun_program_name(void)
+{
+	const char *b = strrchr(prog_path, '/');
+	return b ? b + 1 : prog_path;
+}
 
 static void usage(FILE *f)
 {
@@ -96,6 +110,8 @@ int main(int argc, char **argv)
 	char folder[PATH_MAX];
 	snprintf(folder, sizeof(folder), "%s", prog);
 	dirname(folder);
+	snprintf(prog_path, sizeof(prog_path), "%s", prog);
+	snprintf(prog_dir, sizeof(prog_dir), "%s", folder);
 
 	/* Drives first: the memory map records which ones exist. */
 	if (!drive_map(2, drive_c ? drive_c : folder)) {
@@ -118,6 +134,9 @@ int main(int argc, char **argv)
 		dsetpath(atari);
 	}
 
+	if (!path_from_host(prog, prog_atari, sizeof(prog_atari)))
+		snprintf(prog_atari, sizeof(prog_atari), "C:\\%s", gemrun_program_name());
+
 	/* The rest of the arguments form the command line. */
 	char cmd[1024] = "";
 	size_t used = 0;
@@ -135,6 +154,10 @@ int main(int argc, char **argv)
 	}
 	M.trace = trace;
 	gemdos_init();
+#ifdef HAVE_GEM
+	aes_reset();
+	vdi_reset();
+#endif
 
 	int32_t bp = prg_load(prog, cmd, 0, SYS_BASEPAGE);
 	if (bp < 0) {

@@ -9,7 +9,7 @@ GEMRUN=${1:?usage: run-tests.sh path/to/gemrun}
 HERE=$(cd "$(dirname "$0")" && pwd)
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
-cp "$HERE"/*.TOS "$WORK"/
+cp "$HERE"/*.TOS "$HERE"/GEMTEST.* "$WORK"/
 fails=0
 
 expect() { # name, expected exit code, actual exit code, output, wanted text
@@ -41,6 +41,9 @@ expect "drive options" 0 $code "$out" "ALL CHECKS PASSED"
 
 out=$("$GEMRUN" "$HERE/run-tests.sh" </dev/null 2>&1); code=$?
 expect "refuses a non-Atari file" 1 $code "$out" "not an Atari program"
+
+out=$(env -u WAYLAND_DISPLAY "$GEMRUN" "$WORK/GEMTEST.PRG" </dev/null 2>&1); code=$?
+expect "GEM program without a desktop" 1 $code "$out" "needs GEM"
 
 [ $fails -eq 0 ] && echo "all gemrun tests passed"
 exit $fails

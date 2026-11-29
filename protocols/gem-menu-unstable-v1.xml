@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="gem_menu_unstable_v1">
+  <copyright>
+    Copyright (c) 2026 AVC Technology Ltd
+    SPDX-License-Identifier: MIT
+  </copyright>
+
+  <description summary="put an application's menus on the GEM Desktop menu bar">
+    GEM applications have one menu bar for the whole program, shown along
+    the top of the screen while the program is in front. This protocol lets
+    a client (such as gemrun) hand its menus to the desktop, which shows them
+    in place of its own while one of the client's windows has focus, or
+    after the client asks to be activated.
+  </description>
+
+  <interface name="gem_menu_manager_v1" version="1">
+    <request name="destroy" type="destructor"/>
+    <request name="get_menu_bar">
+      <description summary="create the client's menu bar">
+        A client has at most one menu bar; a second is a protocol error.
+      </description>
+      <arg name="id" type="new_id" interface="gem_menu_bar_v1"/>
+    </request>
+    <enum name="error">
+      <entry name="already_has_menu_bar" value="0"/>
+    </enum>
+  </interface>
+
+  <interface name="gem_menu_bar_v1" version="1">
+    <description summary="one application's menus">
+      Menus are built with clear, add_title and add_item, and shown on
+      commit. Until the first commit, or after a commit with no titles, the
+      client has no menu bar and the desktop keeps its own.
+    </description>
+
+    <request name="destroy" type="destructor"/>
+
+    <request name="clear">
+      <description summary="start building a new set of menus"/>
+    </request>
+
+    <request name="add_title">
+      <arg name="title" type="string"/>
+    </request>
+
+    <enum name="item_flags" bitfield="true">
+      <entry name="disabled" value="1"/>
+      <entry name="checked" value="2"/>
+      <entry name="separator" value="4"/>
+    </enum>
+
+    <request name="add_item">
+      <description summary="add an item to the last title added"/>
+      <arg name="label" type="string"/>
+      <arg name="shortcut" type="string"/>
+      <arg name="flags" type="uint" enum="item_flags"/>
+    </request>
+
+    <request name="commit">
+      <description summary="show the menus built since clear"/>
+    </request>
+
+    <request name="activate">
+      <description summary="bring this client's menus to the menu bar">
+        For a program that has no window yet, or has just opened one.
+      </description>
+    </request>
+
+    <event name="selected">
+      <description summary="the user picked an item">
+        Indexes count from 0 in the order titles and items were added since
+        the last clear, separators included.
+      </description>
+      <arg name="title" type="uint"/>
+      <arg name="item" type="uint"/>
+    </event>
+  </interface>
+</protocol>

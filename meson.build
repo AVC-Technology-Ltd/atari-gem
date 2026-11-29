@@ -15,7 +15,7 @@ cc = meson.get_compiler('c')
 
 # gemrun runs Atari ST programs: Musashi for the 68000, TOS in C.
 subdir('third_party/musashi')
-executable('gemrun',
+gemrun_src = [
 	'src/tos/main.c',
 	'src/tos/machine.c',
 	'src/tos/gemdos.c',
@@ -23,9 +23,60 @@ executable('gemrun',
 	'src/tos/console.c',
 	'src/tos/bios.c',
 	'src/tos/aes.c',
+]
+gemrun_deps = []
+gemrun_args = [musashi_args]
+
+wayland_scanner_dep = dependency('wayland-scanner', native: true, required: false)
+if wayland_scanner_dep.found()
+	wayland_scanner = find_program(
+		wayland_scanner_dep.get_variable('wayland_scanner'), native: true)
+endif
+
+# GEM programs open their windows on the desktop through Wayland. Without
+# these libraries gemrun still runs TOS programs; GEM ones are told no.
+gem_client_deps = [
+	dependency('wayland-client', required: get_option('gem')),
+	dependency('wayland-cursor', required: get_option('gem')),
+	dependency('wayland-protocols', required: get_option('gem')),
+	dependency('cairo', required: get_option('gem')),
+	dependency('xkbcommon', required: get_option('gem')),
+]
+have_gem = wayland_scanner_dep.found()
+foreach d : gem_client_deps
+	have_gem = have_gem and d.found()
+endforeach
+if have_gem
+	gem_xml = [
+		gem_client_deps[2].get_variable('pkgdatadir') / 'stable/xdg-shell/xdg-shell.xml',
+		gem_client_deps[2].get_variable('pkgdatadir') /
+			'unstable/xdg-decoration/xdg-decoration-unstable-v1.xml',
+		'protocols/gem-menu-unstable-v1.xml',
+	]
+	foreach xml : gem_xml
+		gemrun_src += custom_target(xml.underscorify() + '_client_h',
+			input: xml, output: '@BASENAME@-client-protocol.h',
+			command: [wayland_scanner, 'client-header', '@INPUT@', '@OUTPUT@'])
+		gemrun_src += custom_target(xml.underscorify() + '_code',
+			input: xml, output: '@BASENAME@-protocol.c',
+			command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'])
+	endforeach
+	gemrun_src += [
+		'src/tos/gem/wl.c',
+		'src/tos/gem/vdi.c',
+		'src/tos/gem/aes.c',
+		'src/tos/gem/objc.c',
+	]
+	gemrun_deps += gem_client_deps
+	gemrun_deps += cc.find_library('m', required: false)
+	gemrun_args += '-DHAVE_GEM'
+endif
+
+executable('gemrun', gemrun_src,
 	link_with: musashi_lib,
 	include_directories: musashi_inc,
-	c_args: musashi_args,
+	dependencies: gemrun_deps,
+	c_args: gemrun_args,
 	install: true,
 )
 gemrun_tests = find_program('tests/tos/run-tests.sh')
@@ -52,14 +103,15 @@ pixman = dependency('pixman-1')
 libdrm = dependency('libdrm').partial_dependency(compile_args: true, includes: true)
 math = cc.find_library('m', required: false)
 
-wayland_scanner = find_program(
-	dependency('wayland-scanner', native: true).get_variable('wayland_scanner'),
-	native: true,
-)
 wl_protocol_dir = wayland_protocols.get_variable('pkgdatadir')
+
+if not wayland_scanner_dep.found()
+	error('wayland-scanner is needed to build the desktop')
+endif
 
 protocols = [
 	wl_protocol_dir / 'stable/xdg-shell/xdg-shell.xml',
+	'protocols/gem-menu-unstable-v1.xml',
 ]
 
 protocol_sources = []
@@ -71,10 +123,15 @@ foreach xml : protocols
 		command: [wayland_scanner, 'server-header', '@INPUT@', '@OUTPUT@'],
 	)
 endforeach
+# wlroots carries the code for the standard protocols; ours needs its own.
+protocol_sources += custom_target('gem_menu_server_code',
+	input: 'protocols/gem-menu-unstable-v1.xml',
+	output: '@BASENAME@-server-protocol.c',
+	command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'])
 
 fs_lib = static_library('gemfs', 'src/fs.c')
 
-executable('gemdesk',
+gemdesk = executable('gemdesk',
 	'src/main.c',
 	'src/output.c',
 	'src/input.c',
@@ -83,6 +140,7 @@ executable('gemdesk',
 	'src/config.c',
 	'src/desktop.c',
 	'src/menubar.c',
+	'src/gemmenu.c',
 	'src/folder.c',
 	'src/alert.c',
 	'src/drag.c',
@@ -102,18 +160,25 @@ test_fs = executable('test_fs', 'tests/test_fs.c', link_with: fs_lib,
 	include_directories: include_directories('src'))
 test('fs', test_fs)
 
+if have_gem
+	test('gem', find_program('tests/tos/run-gem-test.sh'),
+		args: [gemdesk, meson.current_build_dir() / 'gemrun'],
+		depends: gemdesk, timeout: 60)
+endif
+
 # Development helper for driving the pointer in tests and screenshots.
 wayland_client = dependency('wayland-client', required: false)
 if wayland_client.found()
-	vptr_xml = 'tools/protocols/wlr-virtual-pointer-unstable-v1.xml'
-	vptr_src = [
-		custom_target('vptr_client_h', input: vptr_xml,
+	vptr_src = []
+	foreach xml : ['tools/protocols/wlr-virtual-pointer-unstable-v1.xml',
+			'tools/protocols/virtual-keyboard-unstable-v1.xml']
+		vptr_src += custom_target(xml.underscorify() + '_client_h', input: xml,
 			output: '@BASENAME@-client-protocol.h',
-			command: [wayland_scanner, 'client-header', '@INPUT@', '@OUTPUT@']),
-		custom_target('vptr_code', input: vptr_xml,
+			command: [wayland_scanner, 'client-header', '@INPUT@', '@OUTPUT@'])
+		vptr_src += custom_target(xml.underscorify() + '_code', input: xml,
 			output: '@BASENAME@-protocol.c',
-			command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@']),
-	]
+			command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'])
+	endforeach
 	executable('gem-pointer', 'tools/gem-pointer.c', vptr_src,
-		dependencies: wayland_client)
+		dependencies: [wayland_client, xkbcommon])
 endif

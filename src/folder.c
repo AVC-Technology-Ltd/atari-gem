@@ -505,6 +505,15 @@ static void run_atari_program(struct server *s, const char *path)
 {
 	char cmd[4096], gemrun[PATH_MAX];
 	find_gemrun(gemrun, sizeof(gemrun));
+	/* GEM programs (.PRG, .APP, .GTP) open their own windows on the
+	 * desktop; TOS ones (.TOS, .TTP) talk to a terminal. */
+	const char *ext = strrchr(path, '.');
+	if (ext && (strcasecmp(ext, ".prg") == 0 || strcasecmp(ext, ".app") == 0 ||
+			strcasecmp(ext, ".gtp") == 0)) {
+		char *argv[] = {gemrun, (char *)path, NULL};
+		spawn_argv(argv);
+		return;
+	}
 	snprintf(cmd, sizeof(cmd), "%s -e sh -c ", s->cfg.terminal);
 	if (!sh_quote(cmd, sizeof(cmd), "\"$0\" \"$1\"; echo; "
 			"printf 'Press Return to close.'; read x") ||

@@ -2,16 +2,21 @@
  * Copyright (c) 2026 AVC Technology Ltd
  * SPDX-License-Identifier: MIT
  *
- * TRAP #2 (AES and VDI) and Line-A. GEM itself is the next stage (see
- * docs/TOS-PROGRAMS.md): for now GEM programs are told politely that there
- * is no AES, which well-behaved ones handle by quitting, and the Line-A
- * calls programs make at start-up get sensible answers.
+ * TRAP #2 (AES and VDI) and Line-A. With a Wayland display, GEM calls go
+ * to the AES and VDI in gem/ (built when HAVE_GEM is set). Without one,
+ * GEM programs are told politely that there is no AES, which well-behaved
+ * ones handle by quitting. Line-A calls made at start-up get sensible
+ * answers either way.
  */
 #define _GNU_SOURCE
 #include "tos.h"
 #include "machine.h"
 
 #include "m68k.h"
+
+#ifdef HAVE_GEM
+#include "gem/gem.h"
+#endif
 
 void linea_init(void)
 {
@@ -62,6 +67,21 @@ void aes_vdi_call(void)
 	uint32_t pb = m68k_get_reg(NULL, M68K_REG_D1);
 	static bool told;
 
+#ifdef HAVE_GEM
+	if (d0 == 0xFFFE) {
+		m68k_set_reg(M68K_REG_D0, 0);  /* GEM is here */
+		return;
+	}
+	if (d0 == 200) {
+		aes_call(pb);
+		return;
+	}
+	if (d0 == 115) {
+		vdi_call(pb);
+		return;
+	}
+	(void)told;
+#endif
 	if (d0 == 0xFFFE)
 		return; /* "is GEM there?": leaving D0 alone says no */
 

@@ -5,10 +5,13 @@ programs: the program's own 68000 code runs on an emulated CPU, and the
 operating system it calls (TOS) is reimplemented natively in C. No Atari
 ROM image is needed or used.
 
-This first version runs **TOS programs**: the text-mode `.TOS` and `.TTP`
-programs that use GEMDOS, the BIOS and the XBIOS. **GEM programs** (`.PRG`
-and `.APP` with windows and menus) are the next stage; they start, are told
-there is no GEM yet, and most of them quit politely.
+It runs **TOS programs**, the text-mode `.TOS` and `.TTP` programs that use
+GEMDOS, the BIOS and the XBIOS, in a terminal. It also runs **GEM
+programs** (`.PRG`, `.APP`) on GEM Desktop: their windows open as real
+desktop windows, and their menus appear on the desktop's menu bar while
+they are in front. This is the first stage of GEM support: simple GEM
+programs work, and wider VDI coverage, fonts and the file selector are
+still growing (see [GEM programs](#gem-programs)).
 
 ```sh
 gemrun HELLO.TOS
@@ -16,8 +19,10 @@ gemrun -C ~/atari ~/atari/TOOLS/ARCHIVER.TTP -x FILES.ZIP
 gemrun --help
 ```
 
-From GEM Desktop, double-clicking a `.TOS`, `.TTP`, `.PRG` or `.APP` file
-runs it in a terminal window.
+From GEM Desktop, double-clicking a `.TOS` or `.TTP` file runs it in a
+terminal window; double-clicking a `.PRG`, `.APP` or `.GTP` file runs it as
+a GEM program with its own windows. A `.PRG` that is really a text program
+shows nothing that way: rename it `.TOS`.
 
 ## Why Musashi
 
@@ -113,7 +118,7 @@ scripted and tested.
 | BIOS | Bconstat, Bconin, Bconout, Setexc, Tickcal, Drvmap, Kbshift; disks report "not ready" |
 | XBIOS | Physbase, Logbase, Getrez, Supexec, Random, Gettime, Keytbl, Iorec, Kbdvbase, Vsync, and harmless answers for the rest |
 | Line-A | `$A000` init returns the tables; mouse show/hide accepted |
-| AES/VDI | Answers that there is no GEM yet |
+| AES/VDI | See [GEM programs](#gem-programs); without a display, GEM programs are told there is no GEM |
 
 `meson test` runs `tests/tos/run-tests.sh`, which runs small Atari programs
 built from `tests/tos/src` (a hello world, a crash, keyboard input, and a
@@ -122,43 +127,80 @@ test program that checks about 35 GEMDOS/BIOS/XBIOS behaviours, including
 programs are checked in; rebuilding them needs `gcc-m68k-linux-gnu`
 (`tests/tos/src/build.sh`).
 
-## Next: GEM programs in real windows
+## GEM programs
 
-The plan for stage 2, so GEM programs show up as ordinary GEM Desktop
-windows rather than inside an emulated 640×400 screen:
+![A GEM program's menus on the desktop's menu bar](screenshots/gem-program.png)
 
-1. **gemrun becomes a Wayland client** when a display is there, and stays a
-   terminal program when not.
-2. **AES windows are xdg-toplevels.** `wind_create`/`wind_open` make a
-   toplevel; the compositor already draws the GEM frame (close box, title,
-   full box, size box), so a click on the close box arrives as `WM_CLOSED`,
-   a drag of the size box as `WM_SIZED`, and so on. Scroll bars and sliders
-   are drawn by gemrun in the window's surface with the desktop's own
-   drawing code, so the look matches.
-3. **One virtual screen for VDI.** GEM programs draw in screen coordinates
-   and clip to the rectangle list from `wind_get(WF_FIRSTXYWH)`. gemrun
-   keeps a virtual screen as big as the real one; each VDI call is clipped
-   to every window's work area and drawn with cairo into that window's
-   buffer. Programs that draw straight into screen memory get a fallback
-   window showing the whole virtual screen.
-4. **Menus on the real menu bar.** `menu_bar` hands the program's menu to
-   GEM Desktop through a small private Wayland protocol, so the program's
-   menus replace the desktop's while its window is on top, as they did on
-   the ST.
-5. **Dialogs and alerts.** `form_alert` uses the desktop's own alert boxes;
-   `objc_draw`/`form_do` draw resource trees from `.RSC` files with the same
-   look.
-6. **Fonts.** The system font is drawn with Pango at ST sizes (8×16 and 8×8
-   cells) so text lines up the way programs expect; no Atari font files are
-   used.
+![A resource dialog from the same program](screenshots/gem-dialog.png)
 
-Roughly in order: AES application and event basics (`appl_*`, `evnt_*`),
-VDI output (lines, fills, text, raster copy), windows, menus, resources and
-dialogs, then the file selector (backed by the desktop's own).
+When gemrun finds a Wayland display it is also a Wayland client, and GEM
+calls (TRAP #2) are answered by an AES and a VDI written in C:
+
+* **Each GEM window is a desktop window.** `wind_create`/`wind_open` make
+  an xdg toplevel, and GEM Desktop draws its frame (close box, title, full
+  box), so the close box arrives as `WM_CLOSED`, the full box as
+  `WM_FULLED`, a resize as `WM_SIZED` and a click on a window behind as
+  `WM_TOPPED`. gemrun draws the info line and the scroll bars and sliders
+  inside the window, and turns clicks on them into `WM_ARROWED`,
+  `WM_VSLID` and `WM_HSLID`.
+* **One virtual screen.** GEM programs draw in screen coordinates and clip
+  to the rectangle list from `wind_get(WF_FIRSTXYWH)`. Each window keeps its
+  place on a virtual screen as big as the real one, and every VDI call is
+  drawn with cairo into the window (or dialog) it falls in. The VDI reports
+  16 colours in 4 planes, like an ST in low resolution with more pixels,
+  with the ST's standard palette.
+* **Menus on the desktop's menu bar.** `menu_bar` hands the program's menu
+  tree to GEM Desktop through a small Wayland protocol of ours,
+  `protocols/gem-menu-unstable-v1.xml`. While one of the program's windows
+  is in front, its titles replace the desktop's own; picking an item sends
+  `MN_SELECTED` back. Shortcuts written in the menu (`^Q`) are shown as
+  `Ctrl+Q`. The desk accessory slots in the first menu are left out.
+* **Dialogs and alerts** are small windows of their own, centred over the
+  program's window and kept in front of it while they are open. `form_alert` shows
+  the alert with its icon and buttons; `objc_draw` and `form_do` draw
+  resource trees loaded with `rsrc_load` and handle text fields, radio
+  buttons, default and exit buttons, Return and Undo.
+* **Mouse and keyboard** arrive as GEM events (`evnt_multi`,
+  `evnt_button`, `evnt_keybd`, double clicks, wheel as arrow messages), and
+  keys carry ST scancodes and the Atari character set.
+
+| Area | Status |
+| --- | --- |
+| appl | init, exit, find, read, write |
+| evnt | keybd, button, mouse, mesag, timer, multi, dclick |
+| menu | bar, icheck, ienable, tnormal, text, register |
+| objc | add, delete, draw, find, offset, order, edit, change |
+| form | do, dial, alert, error, center |
+| graf | handle, mouse, mkstate, dragbox, rubberbox, slidebox, watchbox |
+| wind | create, open, close, delete, get, set, find, update, calc, new |
+| rsrc | load, free, gaddr, saddr, obfix |
+| fsel | input, with a simple dialog of its own |
+| scrp, shel | read and write the clipboard path; shel_read gives the program's own name |
+| VDI output | lines (widths, dashes), markers, fill area, bars, circles, ellipses, arcs, pies, rounded boxes, text with alignment and effects, justified text |
+| VDI attributes | colours, fill styles and patterns, user patterns, writing modes, clipping |
+| VDI raster | `vro_cpyfm`, `vrt_cpyfm` and `vr_trnfm` with planar memory forms |
+| VDI queries | extended inquire, text extent and width, font info, colours, mouse and keys |
+
+`tests/tos/GEMTEST.PRG` (source in `tests/tos/src/gemtest.c`, resource built
+by `mkrsc.py`) is a small GEM program with a menu bar, windows, drawing,
+clicks, typing, a dialog and alerts. `meson test` runs it on a headless GEM
+Desktop as the `gem` test.
+
+### Still to come
+
+- Fonts other than the system font (GDOS), and text sizes beyond the
+  8×8 and 8×16 cells.
+- A richer file selector backed by the desktop's own folders.
+- Programs that draw straight into screen memory or use Line-A drawing,
+  which need a window showing the whole virtual screen.
+- Desk accessories, and running more than one GEM program as one GEM
+  "session".
+- Window placement: Wayland lets the desktop choose where windows go, so a
+  program's requested position is not always where its window appears.
 
 ## Not done yet
 
-- GEM programs (see above), and Line-A drawing.
+- Line-A drawing, and the GEM parts listed under "Still to come".
 - Hardware access (sound chip, blitter, MFP timers, interrupts). Programs
   that drive the hardware directly, such as most games and demos, need a
   full-machine emulator like Hatari.
