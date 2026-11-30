@@ -198,11 +198,15 @@ static bool bus_error(uint32_t a, bool write)
 {
 	a &= 0xFFFFFF;
 	if (a < M.ram_size)
-		/* the first 2 KB are the supervisor's only */
-		return a < 0x800 && !(m68k_get_reg(NULL, M68K_REG_SR) & 0x2000);
+		/* The first 2 KB are the supervisor's only. Only writes are
+		 * stopped here: the ROM is not the real TOS, so programs that
+		 * look things up in its tables (virus checkers do) can end up
+		 * reading low memory, where an ST would have pointed into ROM. */
+		return write && a < 0x800 &&
+			!(m68k_get_reg(NULL, M68K_REG_SR) & 0x2000);
 	if (a >= IO_BASE)
 		return false;                 /* hardware: lenient */
-	if (a >= ROM_BASE && a < 0xE40000)
+	if (a >= ROM_BASE && a < ROM_BASE + ROM_SIZE)
 		return write;                 /* TOS ROM: reads only */
 	if (a >= 0xFA0000 && a < 0xFC0000)
 		return write;                 /* cartridge: reads only */

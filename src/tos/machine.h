@@ -16,7 +16,7 @@
 #define RAM_DEFAULT      (4u << 20)       /* 4 MB, a Mega ST 4 */
 #define RAM_MAX          (14u << 20)      /* the most an ST/STE can address */
 #define ROM_BASE         0xE00000u        /* where TOS 2.06 lives */
-#define ROM_SIZE         0x10000u
+#define ROM_SIZE         0x40000u         /* 256 KB, as TOS 2.06 */
 #define IO_BASE          0xFF8000u
 
 /* Low memory that the fake OS owns. */

@@ -961,6 +961,9 @@ static int32_t gemdos_do(void)
 	case 0x4F: return fsnext(cur_dta);
 	case 0x56: return frename_call(arg_l(4), arg_l(8));
 	case 0x57: return fdatime_call(arg_l(2), (int16_t)arg_w(6), (int16_t)arg_w(8));
+	case 0x33: /* not in TOS; programs probe for MiNT and MagiC calls */
+	case 0x7F:
+		return EINVFN;
 	default:
 		tos_log("GEMDOS function $%02X is not supported yet", fn);
 		return EINVFN;

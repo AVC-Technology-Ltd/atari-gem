@@ -99,6 +99,18 @@ __asm__(
 	"	move.l %d1,%d0\n"
 	"	rts\n");
 
+/* Supervisor mode: read the last long of a 256 KB ROM, then the next. */
+long rom_end(void);
+__asm__(
+	"	.text\n"
+	"	.globl rom_end\n"
+	"rom_end:\n"
+	"	move.l 0xE3FFFC,%d0\n"
+	"	move.l #0xE40000,probe_addr\n"
+	"	bsr probe_bus\n"
+	"	subq.l #1,%d0\n"
+	"	rts\n");
+
 static int child(void)
 {
 	puts_("child: running, returning 42\r\n");
@@ -188,6 +200,8 @@ int main(void)
 	check(Super(1L) == 0, "back in user mode");
 	(void)t0;
 	check(Supexec(os_version) == 0x0206, "Supexec reads TOS 2.06 from the OS header");
+	check(Supexec(rom_end) == 0, "the ROM is 256 KB, as TOS 2.06");
+	check(*(volatile long *)8 != 0, "user mode can read the vectors");
 	probe_addr = 0x500000;
 	check(Supexec(probe_bus) == 1, "reading past the end of memory is a bus error");
 	probe_addr = 0x10000;
