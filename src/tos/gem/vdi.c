@@ -1299,21 +1299,29 @@ static void open_workstation(bool virtual_ws)
 	}
 	ws_defaults(&ws[h]);
 	mem_w16(contrl + 12, (uint16_t)h);
+	/* As TOS gives them, for a 16 colour screen of our size. */
 	static const int16_t work_out[45] = {
-		0, 0, 0, 279, 279, 3, 7, 0, 6, 8, 2, 24, 12, 16, 3, 0, 4, 2, 4, 1,
-		2, 1, 4, 3, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 512,
-		2, 0, 0, 0, 0};
+		0, 0, 0, 279, 279,      /* size, scaling, pixel size in microns */
+		3, 7, 0, 6, 8, 1,       /* text heights, line types and widths,
+		                           marker types and sizes, fonts */
+		24, 12, NCOLORS, 10,    /* patterns, hatches, colours, GDPs */
+		1, 2, 3, 4, 5, 6, 7, 8, 9, 10,  /* the GDPs */
+		3, 0, 3, 3, 3, 0, 3, 0, 3, 2,   /* the attributes each one uses */
+		1, 1, 1, 0, 512,        /* colour, text rotation, fill, cell array,
+		                           palette */
+		2, 1, 1, 1, 2};         /* locators, valuators, choice, string, type */
 	for (int i = 0; i < 45; i++)
 		IO(i, work_out[i]);
 	IO(0, screen_w - 1);
 	IO(1, screen_h - 1);
-	IO(13, NCOLORS);
-	static const int16_t pts[12] = {8, 6, 0, 1, 0, 40, 16, 32, 0, 15, 0, 0};
+	/* Character, line and marker sizes, smallest then largest. */
+	static const int16_t pts[12] = {5, 4, 7, 13, 1, 0, 40, 0, 15, 11, 120, 88};
 	for (int i = 0; i < 12; i++)
 		PO(i, pts[i]);
-	PO(1, 6); PO(3, 26); PO(5, 40); PO(7, 26);
 	nout(6, 45);
 }
+
+static void vdi_do(int op, int sub, int handle, int nptsin, int nintin);
 
 void vdi_call(uint32_t pb)
 {
@@ -1333,11 +1341,33 @@ void vdi_call(uint32_t pb)
 		for (int i = 0; i < nintin && i < 6 && n < 150; i++)
 			n += snprintf(line + n, sizeof(line) - (size_t)n, " %d", II(i));
 		tos_log("%s", line);
-		if (op == 109 || op == 110 || op == 121)
-			tos_log("  MFDB src $%06X dst $%06X", mem_r32(contrl + 14), mem_r32(contrl + 18));
+		for (int k = 0; (op == 109 || op == 110 || op == 121) && k < 2; k++) {
+			uint32_t f = mem_r32(contrl + 14 + 4u * (uint32_t)k);
+			tos_log("  %s MFDB $%06X: addr $%06X %dx%d wdwidth %d stand %d planes %d",
+				k ? "dst" : "src", f, mem_r32(f), (int16_t)mem_r16(f + 4),
+				(int16_t)mem_r16(f + 6), (int16_t)mem_r16(f + 8),
+				(int16_t)mem_r16(f + 10), (int16_t)mem_r16(f + 12));
+		}
 	}
-	nout(0, 0);
+	vdi_do(op, sub, handle, nptsin, nintin);
+	if (M.trace) {
+		char line[400];
+		int nint = (int16_t)mem_r16(contrl + 8), npts = (int16_t)mem_r16(contrl + 4);
+		int maxint = op == 1 || op == 100 || op == 102 ? 45 : 8;
+		int n = snprintf(line, sizeof(line), "  -> int");
+		for (int i = 0; i < nint && i < maxint && n < 380; i++)
+			n += snprintf(line + n, sizeof(line) - (size_t)n, " %d", (int16_t)mem_r16(intout + 2u * (uint32_t)i));
+		n += snprintf(line + n, sizeof(line) - (size_t)n, " pts");
+		for (int i = 0; i < npts * 2 && i < 12 && n < 390; i++)
+			n += snprintf(line + n, sizeof(line) - (size_t)n, " %d", (int16_t)mem_r16(ptsout + 2u * (uint32_t)i));
+		tos_log("%s", line);
+	}
+}
 
+static void vdi_do(int op, int sub, int handle, int nptsin, int nintin)
+{
+	(void)nptsin; (void)nintin;
+	nout(0, 0);
 	if (op == 1 || op == 100) {
 		open_workstation(op == 100);
 		return;
@@ -1503,11 +1533,27 @@ void vdi_call(uint32_t pb)
 			for (int i = 0; i < 45; i++)
 				IO(i, 0);
 			IO(0, 4);       /* screen type */
-			IO(1, NCOLORS); /* colours shown at once */
+			IO(1, NCOLORS); /* background colours */
+			IO(2, 0x3F);    /* text effects */
 			IO(4, PLANES);
 			IO(5, 1);       /* lookup table */
 			IO(6, 1000);    /* raster speed */
+			IO(7, 1);       /* contour fill */
+			IO(8, 1);       /* text rotation: right angles */
+			IO(9, 4);       /* writing modes */
+			IO(10, 2);      /* input: sample */
+			IO(11, 1);      /* text alignment */
+			IO(14, -1);     /* polygon points: no limit */
+			IO(15, -1);     /* intin: no limit */
+			IO(16, 2);      /* mouse buttons */
 			IO(19, cur->clip_on);
+			/* The clip rectangle, then nothing. */
+			struct grect c = cur->clip_on ? cur->clip :
+				(struct grect){0, 0, screen_w, screen_h};
+			for (int i = 0; i < 12; i++)
+				PO(i, 0);
+			PO(0, c.x); PO(1, c.y);
+			PO(2, c.x + c.w - 1); PO(3, c.y + c.h - 1);
 			nout(6, 45);
 		}
 		break;
