@@ -52,6 +52,17 @@ Double-click one on the desk, or run `gemrun PROGRAM.PRG`. Floppy disk images
 (`.ST`, `.MSA`, `.DIM`) open like disks, and programs on them see drive A:. Details:
 [docs/TOS-PROGRAMS.md](docs/TOS-PROGRAMS.md).
 
+### Control Panel
+
+Desk → Control Panel… opens Atari's XControl panel, which loads CPX
+modules. Two come with it: **GEM Desktop** (desk colour, sort order, view
+and hover menus, applied as you change them) and **Clock**. Other CPX files
+can be dropped into `~/.config/gemdesk/panel/CPX`, and double-clicking a
+`.CPX` file opens it on its own. Details:
+[docs/CONTROL-PANEL.md](docs/CONTROL-PANEL.md).
+
+![The Control Panel](docs/screenshots/control-panel.png)
+
 ### Keys
 
 | Keys | Does |
@@ -149,6 +160,8 @@ Other files read at start-up:
 | `src/disks.c` | Opening floppy images on the desk |
 | `src/gemdisk.c` | gemdisk: list, extract, store or make floppy images |
 | `src/tos/gem/` | gemrun's GEM: AES, VDI and its Wayland windows; `screen.c` is the ST screen window |
+| `src/control.c` | Opening the Control Panel; taking up settings it changes |
+| `atari/` | The Control Panel and its CPX modules, Atari programs built with `atari/build.sh` |
 | `src/runlock.h` | One copy of each Atari program at a time |
 | `protocols/` | Wayland protocol for GEM programs' menus on the menu bar |
 | `third_party/musashi/` | The Musashi 68000 emulator (MIT) |
