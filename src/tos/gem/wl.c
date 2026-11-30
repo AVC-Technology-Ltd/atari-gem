@@ -529,16 +529,40 @@ static void top_configure(void *data, struct xdg_toplevel *t, int32_t width,
 
 static bool dialog_close_asked;
 
+/* A window's close box sends the program WM_CLOSED, and what the program
+ * does with it is up to the program: some games take it to mean "end
+ * this game" and keep the window. A second click within 10 seconds on a
+ * window that is still there offers to quit the program instead. */
+static struct gwindow *close_win;
+static uint32_t close_ms;
+static bool quit_offer;
+
 static void top_close(void *data, struct xdg_toplevel *t)
 {
 	(void)t;
 	struct gwindow *w = data;
-	if (w->console)
+	if (w->console) {
 		screen_window_closed();
-	else if (w->dialog)
+	} else if (w->dialog) {
 		dialog_close_asked = true;
-	else
+	} else {
+		uint32_t now = now_ms32();
+		if (close_win == w && now - close_ms < 10000)
+			quit_offer = true;
+		close_win = w;
+		close_ms = now;
 		gem_post_msg(WM_CLOSED, w->handle, 0, 0, 0, 0);
+	}
+}
+
+void gem_quit_check(void)
+{
+	if (!quit_offer)
+		return;
+	quit_offer = false;
+	close_win = NULL;
+	if (gem_quit_alert())
+		machine_exit(0);
 }
 
 static void top_configure_bounds(void *d, struct xdg_toplevel *t, int32_t w, int32_t h)
