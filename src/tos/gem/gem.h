@@ -95,6 +95,7 @@ void wl_cursor_update(void);     /* after screen_hides_cursor() changes */
 /* The program's hide count (graf_mouse M_OFF/M_ON, v_hide_c/v_show_c,
  * Line-A): above 0, no pointer over its windows, except dialogs. */
 void gem_mouse_hide(bool hide, bool reset);
+void gem_mouse_blank(bool blank);   /* graf_mouse USER_DEF of nothing */
 bool screen_hides_cursor(void);  /* screen.c */
 struct gwindow *screen_window(void);          /* the ST screen, or NULL */
 /* A borderless window over the whole screen, opened by a program that
