@@ -511,7 +511,7 @@ static bool is_atari_program(const char *path)
  * in a later version. */
 /* gemrun sits next to gemdesk, both in the build folder and once installed;
  * fall back to the PATH. */
-static void find_gemrun(char *out, size_t size)
+void find_gemrun(char *out, size_t size)
 {
 	char self[PATH_MAX];
 	ssize_t n = readlink("/proc/self/exe", self, sizeof(self) - 1);
@@ -597,6 +597,10 @@ static void run_atari_program(struct server *s, const char *path)
 void open_path(struct server *s, const char *path, enum fs_kind kind)
 {
 	size_t n = strlen(path);
+	if (control_is_cpx(path)) {
+		control_panel_open(s, path);
+		return;
+	}
 	if (is_atari_program(path)) {
 		run_atari_program(s, path);
 		return;

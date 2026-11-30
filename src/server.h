@@ -86,10 +86,11 @@ struct config {
 	struct icon_pos icons[MAX_ICON_POS];
 	int n_icons;
 	char path[512];
+	struct timespec mtime;     /* of the file, when last read or written */
 };
 
 void config_load(struct config *cfg);
-void config_save(const struct config *cfg);
+void config_save(struct config *cfg);
 bool config_icon_pos(const struct config *cfg, const char *id, int *x, int *y);
 void config_set_icon_pos(struct config *cfg, const char *id, int x, int y);
 
@@ -207,6 +208,7 @@ struct desk_item {
 enum menu_cmd {
 	CMD_NONE,
 	CMD_ABOUT,
+	CMD_CONTROL_PANEL,
 	CMD_ACCESSORY,        /* + index in arg */
 	CMD_OPEN,
 	CMD_INFO,
@@ -356,6 +358,7 @@ struct server {
 
 	struct wl_event_source *tick;
 	struct config cfg;
+	struct timespec cfg_seen;   /* settings file change waiting a tick */
 	struct fs_list apps;
 	bool apps_loaded;
 	int cascade;
@@ -468,6 +471,13 @@ void folder_new_folder(struct gwin *win);
 void folders_refresh_all(struct server *s);
 void folder_info(struct gwin *win);
 void open_path(struct server *s, const char *path, enum fs_kind kind);
+/* gemrun next to gemdesk, or on the PATH */
+void find_gemrun(char *out, size_t size);
+
+/* control.c: the Control Panel (XControl) and its CPX modules */
+bool control_is_cpx(const char *path);
+void control_panel_open(struct server *s, const char *cpx);  /* cpx may be NULL */
+void control_poll(struct server *s);
 
 /* alert.c */
 struct gwin *alert_show(struct server *s, char icon, const char *title,
