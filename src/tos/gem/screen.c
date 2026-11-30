@@ -561,6 +561,23 @@ void gem_idle(void)
 	screen_render();
 	if (wl_connected())
 		wl_wait(0);
+	gem_quit_check();
+}
+
+bool gem_quit_alert(void)
+{
+	char name[64];
+	snprintf(name, sizeof(name), "%s", gemrun_program_name());
+	char *dot = strrchr(name, '.');
+	if (dot && dot != name)
+		*dot = 0;
+	char spec[300];
+	snprintf(spec, sizeof(spec), "[2][%.40s kept its window|open when asked to "
+		"close it.|Quit %.40s?][Quit|Cancel]", name, name);
+	gem_queue_stash();
+	int r = form_alert(2, spec);
+	gem_queue_unstash();
+	return r == 1;
 }
 
 bool gem_stuck_alert(const char *name, unsigned secs)

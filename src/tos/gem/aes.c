@@ -360,6 +360,7 @@ static void evnt(const struct evspec *s, struct evresult *r)
 		if (s->flags & (MU_M1 | MU_M2))
 			timeout = timeout < 0 || timeout > 50 ? 50 : timeout;
 		wl_wait(timeout);
+		gem_quit_check();
 	}
 	if (!r->mx && !r->my) {
 		r->mx = mouse_x;
