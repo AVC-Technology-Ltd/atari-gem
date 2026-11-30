@@ -1341,12 +1341,13 @@ void wl_menu_set(void)
 
 /* ---- waiting ---- */
 
-void wl_wait(int timeout_ms)
+/* One wait for events; true if something came in. */
+static bool wait_once(int timeout_ms)
 {
 	if (!connected) {
 		if (timeout_ms > 0)
 			usleep((useconds_t)timeout_ms * 1000);
-		return;
+		return false;
 	}
 	wl_flush_windows();
 	if (repeat_key) {
@@ -1354,7 +1355,7 @@ void wl_wait(int timeout_ms)
 		if ((int32_t)(now - repeat_next) >= 0) {
 			post_key(repeat_key);
 			repeat_next = now + (uint32_t)(1000 / (repeat_rate ? repeat_rate : 25));
-			return;
+			return true;
 		}
 		int until = (int)(repeat_next - now);
 		if (timeout_ms < 0 || until < timeout_ms)
@@ -1377,5 +1378,26 @@ void wl_wait(int timeout_ms)
 	if (wl_display_dispatch_pending(display) < 0) {
 		tos_log("lost the Wayland display");
 		machine_exit(1);
+	}
+	return r != 0;
+}
+
+/* Wait up to `timeout_ms` (-1: until something happens) for events. A
+ * program with timer or VBL routines gets them run every 20 ms meanwhile. */
+void wl_wait(int timeout_ms)
+{
+	if (!connected && timeout_ms < 0)
+		return;
+	uint64_t end = machine_now_ms() + (uint64_t)(timeout_ms > 0 ? timeout_ms : 0);
+	for (;;) {
+		int left = timeout_ms;
+		if (timeout_ms > 0) {
+			uint64_t now = machine_now_ms();
+			left = now < end ? (int)(end - now) : 0;
+		}
+		int slice = machine_wait_slice(left);
+		if (wait_once(slice) || slice == left || !M.running)
+			return;
+		machine_tick();
 	}
 }

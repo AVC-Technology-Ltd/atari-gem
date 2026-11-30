@@ -75,6 +75,13 @@ void console_restore(void)
 	}
 }
 
+/* From a signal handler: only put the terminal back. */
+void console_restore_now(void)
+{
+	if (raw_on)
+		tcsetattr(STDIN_FILENO, TCSANOW, &saved);
+}
+
 void con_flush(void)
 {
 	fflush(stdout);
@@ -211,10 +218,25 @@ static uint32_t key(uint8_t ascii)
 
 static int read_byte(int timeout_ms)
 {
-	if (timeout_ms >= 0) {
+	/* A program with timer or VBL routines gets them run every 20 ms
+	 * while it waits for a key. */
+	uint64_t end = machine_now_ms() + (uint64_t)(timeout_ms > 0 ? timeout_ms : 0);
+	for (;;) {
+		int left = timeout_ms;
+		if (timeout_ms > 0) {
+			uint64_t now = machine_now_ms();
+			left = now < end ? (int)(end - now) : 0;
+		}
+		int slice = machine_wait_slice(left);
+		if (slice < 0)
+			break;
 		struct pollfd p = {.fd = STDIN_FILENO, .events = POLLIN};
-		if (poll(&p, 1, timeout_ms) <= 0)
+		int r = poll(&p, 1, slice);
+		if (r > 0)
+			break;
+		if (r < 0 || slice == left || !M.running)
 			return -1;
+		machine_tick();
 	}
 	uint8_t c;
 	ssize_t n = read(STDIN_FILENO, &c, 1);
