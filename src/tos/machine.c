@@ -225,10 +225,27 @@ static void check_bus(uint32_t a, uint32_t len, bool write)
 	}
 }
 
+/* With -t, the first program read of each system variable, Line-A
+ * variable and cookie jar address is logged: what a program learns about
+ * the machine without asking the OS. */
+static void trace_low_read(uint32_t a, int len, uint32_t v)
+{
+	static uint8_t seen[(0x1A00 - 0x400) / 8];
+	a &= 0xFFFFFF;
+	if (!M.trace || M.in_os || !M.running || a < 0x400 || a >= 0x1A00)
+		return;
+	uint32_t i = a - 0x400;
+	if (seen[i / 8] & (1u << (i % 8)))
+		return;
+	seen[i / 8] |= (uint8_t)(1u << (i % 8));
+	tos_log("program read %d bytes at $%04X: $%0*X (PC $%06X)", len, a, len * 2, v,
+		m68k_get_reg(NULL, M68K_REG_PPC));
+}
+
 /* Musashi's memory callbacks */
-unsigned int m68k_read_memory_8(unsigned int a) { check_bus(a, 1, false); return mem_r8(a); }
-unsigned int m68k_read_memory_16(unsigned int a) { check_bus(a, 2, false); return mem_r16(a); }
-unsigned int m68k_read_memory_32(unsigned int a) { check_bus(a, 4, false); return mem_r32(a); }
+unsigned int m68k_read_memory_8(unsigned int a) { check_bus(a, 1, false); unsigned v = mem_r8(a); trace_low_read(a, 1, v); return v; }
+unsigned int m68k_read_memory_16(unsigned int a) { check_bus(a, 2, false); unsigned v = mem_r16(a); trace_low_read(a, 2, v); return v; }
+unsigned int m68k_read_memory_32(unsigned int a) { check_bus(a, 4, false); unsigned v = mem_r32(a); trace_low_read(a, 4, v); return v; }
 void m68k_write_memory_8(unsigned int a, unsigned int v) { check_bus(a, 1, true); mem_w8(a, (uint8_t)v); }
 void m68k_write_memory_16(unsigned int a, unsigned int v) { check_bus(a, 2, true); mem_w16(a, (uint16_t)v); }
 void m68k_write_memory_32(unsigned int a, unsigned int v) { check_bus(a, 4, true); mem_w32(a, v); }

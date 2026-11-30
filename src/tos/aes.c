@@ -29,6 +29,24 @@ void linea_init(void)
 	mem_w16(v - 0x0C, 640);       /* V_REZ_HZ */
 	mem_w16(v - 0x04, 400);       /* V_REZ_VT */
 	mem_w16(v - 0x02, 80);        /* BYTES_LIN */
+	/* The VDI's own tables, as v_opnvwk and vq_extnd would give them for
+	 * this screen. Programs read the screen size from DEV_TAB. */
+	static const int16_t dev_tab[45] = {
+		639, 399, 0, 372, 372, 1, 7, 0, 6, 8, 1, 24, 12, 2, 10,
+		1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 3, 0, 3, 3, 3, 0, 3, 0, 3, 2,
+		0, 1, 1, 0, 2, 1, 1, 1, 0, 2};
+	static const int16_t inq_tab[45] = {
+		4, 2, 0x3F, 0, 1, 0, 1000, 1, 1, 4, 2, 1, 0, 0, -1, -1, 2};
+	static const int16_t siz_tab[15] = {5, 4, 7, 13, 1, 0, 40, 0, 15, 11, 120, 88};
+	for (int i = 0; i < 45; i++) {
+		mem_w16(v - 0x2B4 + 2u * (uint32_t)i, (uint16_t)dev_tab[i]);   /* DEV_TAB */
+		mem_w16(v - 0x346 + 2u * (uint32_t)i, (uint16_t)inq_tab[i]);   /* INQ_TAB */
+	}
+	for (int i = 0; i < 15; i++)
+		mem_w16(v - 0x1F2 + 2u * (uint32_t)i, (uint16_t)siz_tab[i]);   /* SIZ_TAB */
+	mem_w16(v - 0x25A, 320);      /* GCURX: the mouse */
+	mem_w16(v - 0x258, 200);      /* GCURY */
+	mem_w16(v - 0x256, 1);        /* M_HID_CT */
 	/* Positive offsets */
 	mem_w16(v + 0x00, 1);         /* v_planes */
 	mem_w16(v + 0x02, 80);        /* v_lin_wr */
@@ -41,6 +59,8 @@ void linea_init(void)
 
 void linea_call(uint16_t op)
 {
+	if (M.trace)
+		tos_log("Line-A $%04X", op);
 	switch (op & 0x0F) {
 	case 0x0: /* Initialise: hand out the tables */
 		m68k_set_reg(M68K_REG_D0, LINEA_VARS);
