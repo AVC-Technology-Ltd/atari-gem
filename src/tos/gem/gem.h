@@ -156,6 +156,7 @@ void objc_offset(uint32_t tree, int obj, int *x, int *y);
 void objc_change(uint32_t tree, int obj, struct grect clip, int state, bool redraw);
 int16_t form_do(uint32_t tree, int edit);
 int16_t form_alert(int def, const char *spec);
+extern int alert_bombs;    /* bombs to show in the next alert */
 void form_center(uint32_t tree, struct grect *r);
 int16_t rsrc_load(const char *name, uint32_t global);
 int32_t rsrc_gaddr(int type, int index, uint32_t global);

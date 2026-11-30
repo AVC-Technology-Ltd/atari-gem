@@ -442,12 +442,22 @@ static void crash(int vector)
 	else
 		pc = mem_r32(sp + 2);
 	pc &= 0xFFFFFF;    /* the 68000 has 24 address lines */
+	uint16_t sr = mem_r16(vector <= 3 && cpu_type == M68K_CPU_TYPE_68000 ? sp + 8 : sp);
 	if (vector == 2)
 		tos_log("the program crashed: 2 bombs (bus error) at $%06X, "
 			"accessing $%06X", pc, M.bus_error_addr);
 	else
 		tos_log("the program crashed: %d bombs (%s) at $%06X",
 			vector, crash_names[vector - 2], pc);
+	/* What it was doing, for working out why: the code it stopped at
+	 * (which may be past the instruction, for a bus error), and whether
+	 * it was in supervisor mode. */
+	char code[80] = "";
+	for (int i = 0; i < 8; i++)
+		snprintf(code + strlen(code), sizeof(code) - strlen(code), " %04X",
+			mem_r16((pc & ~1u) - 6 + 2u * (uint32_t)i));
+	tos_log("  %s mode, SR $%04X; code from $%06X:%s", sr & 0x2000 ?
+		"supervisor" : "user", sr, (pc & ~1u) - 6, code);
 	gem_crash_alert(gemrun_program_name(), vector, crash_names[vector - 2], pc);
 	machine_exit(-vector);
 }

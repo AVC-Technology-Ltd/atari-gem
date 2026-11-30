@@ -876,8 +876,58 @@ static void draw_alert_icon(cairo_t *cr, int icon, double x, double y)
 	cairo_set_antialias(cr, CAIRO_ANTIALIAS_NONE);
 }
 
+/*
+ * A bomb as an ST drew them when a program crashed: a round black bomb,
+ * its cap and a lit fuse. size is the bomb's width.
+ */
+static void draw_bomb(cairo_t *cr, double x, double y, double size)
+{
+	double k = size / 28.0, cx = x + 12 * k, cy = y + 17 * k, rad = 10 * k;
+	cairo_save(cr);
+	cairo_set_antialias(cr, CAIRO_ANTIALIAS_DEFAULT);
+	cairo_set_source_rgb(cr, 0.1, 0.1, 0.12);
+	cairo_arc(cr, cx, cy, rad, 0, 2 * M_PI);
+	cairo_fill(cr);
+	/* the cap, turned up and to the right */
+	cairo_save(cr);
+	cairo_translate(cr, cx + 7.5 * k, cy - 7.5 * k);
+	cairo_rotate(cr, M_PI / 4);
+	cairo_rectangle(cr, -3.5 * k, -3 * k, 7 * k, 5 * k);
+	cairo_fill(cr);
+	cairo_restore(cr);
+	/* a shine */
+	cairo_set_source_rgb(cr, 1, 1, 1);
+	cairo_set_line_width(cr, 1.6 * k);
+	cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+	cairo_arc(cr, cx, cy, rad * 0.62, M_PI * 1.08, M_PI * 1.42);
+	cairo_stroke(cr);
+	/* the fuse */
+	cairo_set_source_rgb(cr, 0.1, 0.1, 0.12);
+	cairo_set_line_width(cr, 1.4 * k);
+	cairo_move_to(cr, cx + 10 * k, cy - 10 * k);
+	cairo_curve_to(cr, cx + 12 * k, cy - 14 * k, cx + 15 * k, cy - 13 * k, cx + 15.5 * k, cy - 15.5 * k);
+	cairo_stroke(cr);
+	/* the spark */
+	double sx = cx + 15.5 * k, sy = cy - 15.5 * k;
+	cairo_set_source_rgb(cr, 0.93, 0.45, 0.1);
+	cairo_set_line_width(cr, 1.2 * k);
+	for (int i = 0; i < 8; i++) {
+		double a = i * M_PI / 4, r0 = 1.2 * k, r1 = (i & 1 ? 2.6 : 3.8) * k;
+		cairo_move_to(cr, sx + r0 * cos(a), sy + r0 * sin(a));
+		cairo_line_to(cr, sx + r1 * cos(a), sy + r1 * sin(a));
+	}
+	cairo_stroke(cr);
+	cairo_restore(cr);
+}
+
+/* Set before form_alert to show that many bombs under its text (a crash). */
+int alert_bombs;
+
+#define BOMB_W 28
+#define BOMB_GAP 6
+
 struct alert {
-	int icon, def, nlines, nbuttons;
+	int icon, def, nlines, nbuttons, bombs;
 	char lines[5][64];
 	char buttons[3][32];
 	struct grect btn[3];
@@ -923,6 +973,9 @@ static void draw_alert(cairo_t *cr, void *data)
 	for (int i = 0; i < a->nlines; i++)
 		text_draw(cr, tx, r.y + 16 + i * CELL_H, (const uint8_t *)a->lines[i],
 			(int)strlen(a->lines[i]), CELL_H, 0.08, 0.08, 0.1);
+	for (int i = 0; i < a->bombs; i++)
+		draw_bomb(cr, tx + i * (BOMB_W + BOMB_GAP),
+			r.y + 16 + (a->nlines < 2 && a->icon ? 2 : a->nlines) * CELL_H + 8, BOMB_W);
 	for (int i = 0; i < a->nbuttons; i++) {
 		struct grect b = a->btn[i];
 		bool sel = a->pressed == i;
@@ -958,6 +1011,8 @@ int16_t form_alert(int def, const char *spec)
 	memset(&a, 0, sizeof(a));
 	a.def = def;
 	a.pressed = -1;
+	a.bombs = alert_bombs < 0 ? 0 : alert_bombs > 12 ? 12 : alert_bombs;
+	alert_bombs = 0;
 	const char *p = spec;
 	if (p[0] == '[' && isdigit((unsigned char)p[1])) {
 		a.icon = p[1] - '0';
@@ -984,6 +1039,9 @@ int16_t form_alert(int def, const char *spec)
 		if ((int)strlen(a.buttons[i]) * CELL_W + 24 > bw)
 			bw = (int)strlen(a.buttons[i]) * CELL_W + 24;
 	int buttons_w = a.nbuttons * bw + (a.nbuttons - 1) * 16;
+	int bombs_w = a.bombs * (BOMB_W + BOMB_GAP) - BOMB_GAP;
+	if (bombs_w > textw)
+		textw = bombs_w;
 	int w = (a.icon ? 64 : 16) + textw + 24;
 	if (buttons_w + 32 > w)
 		w = buttons_w + 32;
@@ -992,6 +1050,8 @@ int16_t form_alert(int def, const char *spec)
 	int lines_h = a.nlines * CELL_H;
 	if (a.icon && lines_h < 32)
 		lines_h = 32;
+	if (a.bombs)
+		lines_h = (a.nlines < 2 && a.icon ? 2 : a.nlines) * CELL_H + 8 + BOMB_W + 4;
 	int h = 16 + lines_h + 20 + 24 + 16;
 	struct grect r = {(screen_w - w) / 2, MENU_H + (screen_h - MENU_H - h) / 3, w, h};
 	for (int i = 0; i < a.nbuttons; i++)
