@@ -685,8 +685,18 @@ static void aes_do(uint32_t pb)
 		IO(0, 1); IO(1, 8); IO(2, 16); IO(3, 16); IO(4, 16);
 		return;
 	case 78:                                          /* graf_mouse */
-		if (II(0) == 256 || II(0) == 257)             /* M_OFF, M_ON */
+		if (II(0) == 256 || II(0) == 257) {           /* M_OFF, M_ON */
 			gem_mouse_hide(II(0) == 256, false);
+		} else if (II(0) == 255 && AI(0)) {           /* USER_DEF */
+			/* A form with nothing in its mask or picture hides it. */
+			bool blank = true;
+			for (uint32_t i = 0; i < 32; i++)
+				if (mem_r16(AI(0) + 10 + 2 * i))
+					blank = false;
+			gem_mouse_blank(blank);
+		} else if (II(0) >= 0 && II(0) <= 7) {
+			gem_mouse_blank(false);
+		}
 		IO(0, 1);
 		return;
 	case 79:                                          /* graf_mkstate */

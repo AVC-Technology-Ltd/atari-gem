@@ -723,8 +723,17 @@ static int last_press_x, last_press_y;
 static double ptr_sx, ptr_sy;
 static uint32_t enter_serial;
 static int mouse_hidden;
+static bool mouse_blank;
 
 static void set_cursor(uint32_t serial);
+
+void gem_mouse_blank(bool blank)
+{
+	if (blank != mouse_blank) {
+		mouse_blank = blank;
+		wl_cursor_update();
+	}
+}
 
 void gem_mouse_hide(bool hide, bool reset)
 {
@@ -745,7 +754,7 @@ static void set_cursor(uint32_t serial)
 	 * no second one on top. */
 	struct gwindow *w = window_for_surface(pointer_surface);
 	if (w && ((w->console && screen_hides_cursor()) ||
-			(mouse_hidden > 0 && !w->dialog))) {
+			((mouse_hidden > 0 || mouse_blank) && !w->dialog))) {
 		wl_pointer_set_cursor(pointer, serial, NULL, 0, 0);
 		return;
 	}

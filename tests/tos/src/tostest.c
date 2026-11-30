@@ -119,6 +119,18 @@ static long psg_direct(void)
 	return *(volatile unsigned char *)0xFF8800;
 }
 
+/* The same through short absolute addresses ($FFFF8800). */
+long psg_short(void);
+__asm__(
+	"	.text\n"
+	"	.globl psg_short\n"
+	"psg_short:\n"
+	"	move.b #3,0x8800.w\n"
+	"	move.b #0xF5,0x8802.w\n"
+	"	moveq #0,%d0\n"
+	"	move.b 0x8800.w,%d0\n"
+	"	rts\n");
+
 static int child(void)
 {
 	puts_("child: running, returning 42\r\n");
@@ -224,6 +236,7 @@ int main(void)
 	/* Sound */
 	check((Giaccess(0x55, 0x80) & 0xFF) == 0x55, "Giaccess writes and reads the sound chip");
 	check(Supexec(psg_direct) == 0x0A, "the sound chip answers at $FF8800");
+	check(Supexec(psg_short) == 0x05, "and at $8800.w, as most games write it");
 	static const unsigned char tune[] = {0x00, 0x10, 0x08, 0x00, 0x82, 0x05, 0xFF, 0x00};
 	Dosound(tune);
 	check(Dosound(-1L) != 0, "Dosound plays its list");
