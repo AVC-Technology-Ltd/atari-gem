@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: MIT
 #
 # Runs GEMTEST.PRG under gemrun on a headless GEM Desktop: it opens a
-# window, puts up its menus and draws, then quits by itself. With
+# window, puts up its menus and draws, then quits by itself, and FONTS.PRG,
+# which checks and draws the VDI's fonts. With
 # gem-pointer to type keys, also runs SCRTEST.PRG and COLOUR.PRG in the ST
 # screen window (gemrun -w), and checks a second copy is refused.
 # usage: run-gem-test.sh path/to/gemdesk path/to/gemrun [path/to/gem-pointer]
@@ -40,6 +41,15 @@ if [ $code -ne 0 ] || ! printf '%s' "$out" | grep -q "GEM TEST OK"; then
 	exit 1
 fi
 echo "ok   GEM window, menus and drawing on the desktop"
+
+cp "$HERE/FONTS.PRG" "$WORK/"
+out=$(timeout 30 "$GEMRUN" "$WORK/FONTS.PRG" AUTO 2>&1); code=$?
+if [ $code -ne 0 ] || ! printf '%s' "$out" | grep -q "FONTS OK"; then
+	echo "FAIL GEM fonts: exit code $code"
+	echo "$out"
+	exit 1
+fi
+echo "ok   GEM fonts: GDOS faces, sizes, effects, rotation and metrics"
 
 [ -n "$GEMPTR" ] || exit 0
 

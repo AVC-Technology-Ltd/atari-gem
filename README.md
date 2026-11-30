@@ -167,8 +167,8 @@ grim shot.png
 - **Tested here, not yet on a Pi.** Development used wlroots 0.17 with the
   headless backend; the wlroots 0.18 code paths were checked against 0.18
   headers but not run. The first real-hardware run may need fixes.
-- Atari GEM support is new: simple GEM programs run, but fonts, the file
-  selector and Line-A drawing are still to come. Games that drive the
+- Atari GEM support is new: simple GEM programs run, with GDOS-style
+  fonts, but a better file selector and Line-A drawing are still to come. Games that drive the
   sound chip, timers or keyboard hardware directly need Hatari.
 - No Xwayland, so X11-only apps do not start.
 - No layer-shell, so panels, docks and on-screen keyboards from other

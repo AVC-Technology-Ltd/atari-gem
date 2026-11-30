@@ -10,8 +10,8 @@ GEMDOS, the BIOS and the XBIOS, in a terminal. It also runs **GEM
 programs** (`.PRG`, `.APP`) on GEM Desktop: their windows open as real
 desktop windows, and their menus appear on the desktop's menu bar while
 they are in front. This is the first stage of GEM support: simple GEM
-programs work, and wider VDI coverage, fonts and the file selector are
-still growing (see [GEM programs](#gem-programs)).
+programs work, with GDOS-style fonts, and wider VDI coverage and the file
+selector are still growing (see [GEM programs](#gem-programs)).
 
 ```sh
 gemrun HELLO.TOS
@@ -213,8 +213,10 @@ A program that makes no TOS calls for 8 seconds while it has a window gets
 an alert: *"… is not responding. Wait for it, or quit it?"*. Wait asks again
 30 seconds later; Quit ends it, and gemrun logs where it was (the program
 counter and the last hardware register it read). Run from a terminal, it
-just says so once. A crash ("bombs") also shows an alert when the program
-has a window, rather than vanishing.
+just says so once. A crash also shows an alert when the program has a window,
+rather than vanishing. The alert draws one bomb for each bomb, as an ST did,
+and gemrun's log gives the program counter, whether the program was in
+user or supervisor mode, and the code it stopped at.
 
 GEM Desktop starts only one copy of each program: double-clicking a program
 that is already running (or stuck) says so instead of starting another.
@@ -304,7 +306,36 @@ calls (TRAP #2) are answered by an AES and a VDI written in C:
 | VDI output | lines (widths, dashes), markers, fill area, bars, circles, ellipses, arcs, pies, rounded boxes, text with alignment and effects, justified text |
 | VDI attributes | colours, fill styles and patterns, user patterns, writing modes, clipping |
 | VDI raster | `vro_cpyfm`, `vrt_cpyfm` and `vr_trnfm` with planar memory forms |
+| VDI text | `vst_load_fonts`, `vqt_name`, `vst_font`, `vst_point`, `vst_height`, `vst_effects`, `vst_rotation`, `vst_alignment`, `v_justified` |
 | VDI queries | extended inquire, text extent and width, font info, colours, mouse and keys |
+
+### Fonts
+
+Font 1 is the system font: monospaced, in the cells the AES uses (8×16
+at 10 point). `vst_load_fonts` adds three GDOS fonts, which `vqt_name`
+lists and `vst_font` picks:
+
+| Id | Name | Drawn with |
+| --- | --- | --- |
+| 2 | Swiss | the system's sans-serif font |
+| 14 | Dutch | the system's serif font |
+| 15 | Typewriter | the system's monospaced font |
+
+They come from fontconfig, so they are whatever fonts the Pi has for those
+families (usually DejaVu). They are proportional and come in any size;
+10 point is 16 pixels, as with the system font. Bold and italic use the
+font's real bold and italic faces. The other effects (light, underlined,
+outlined and shadowed) and the four rotations (0, 90, 180 and 270
+degrees) work with every font. `v_justified` spreads text over the given
+width, between words or between letters. `vqt_extent`, `vqt_width`,
+`vqt_fontinfo` and `vqt_attributes` measure the font in use, and
+`vqt_extent` turns its box with the text.
+
+![GEM fonts](screenshots/gem-fonts.png)
+
+`tests/tos/FONTS.PRG` (source in `tests/tos/src/fonts.c`) draws the
+picture above, and it checks the sizes the VDI reports. It runs as part of
+the `gem` test.
 
 `tests/tos/GEMTEST.PRG` (source in `tests/tos/src/gemtest.c`, resource built
 by `mkrsc.py`) is a small GEM program with a menu bar, windows, drawing,
@@ -313,8 +344,6 @@ Desktop as the `gem` test.
 
 ### Still to come
 
-- Fonts other than the system font (GDOS), and text sizes beyond the
-  8×8 and 8×16 cells.
 - A richer file selector backed by the desktop's own folders.
 - Line-A drawing. (Programs that draw straight into screen memory now
   get [the ST screen in a window](#the-st-screen-in-a-window).)
