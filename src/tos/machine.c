@@ -87,6 +87,8 @@ static uint8_t io_r8(uint32_t a)
 		return (uint8_t)(a == 0xFF8205 ? v >> 16 : a == 0xFF8207 ? v >> 8 : v);
 	}
 	case 0xFF8260: return (uint8_t)M.rez;
+	case 0xFF8800: case 0xFF8804: case 0xFF8808: case 0xFF880C:
+		return (uint8_t)psg_read();
 	case 0xFFFA1F: case 0xFFFA21: case 0xFFFA23: case 0xFFFA25:
 		return (uint8_t)(255 - (us / 4) % 256);   /* MFP timer data */
 	default:
@@ -130,6 +132,14 @@ void mem_w8(uint32_t a, uint8_t v)
 		M.ram[a] = v;
 		if (a - M.phys < 32000)
 			M.screen_dirty = true;
+		return;
+	}
+	if (a >= 0xFF8800 && a < 0xFF8900) {
+		/* the sound chip: select a register, then write it */
+		if ((a & 3) == 0)
+			psg_select(v);
+		else if ((a & 3) == 2)
+			psg_write(v);
 		return;
 	}
 	if (a >= 0xFF8240 && a < 0xFF8260) {

@@ -210,9 +210,9 @@ int32_t xbios_call(void)
 	case 23: return xbios_gettime();           /* Gettime */
 	case 24: return 0;                         /* Bioskeys */
 	case 25: return 0;                         /* Ikbdws */
-	case 28: return 0;                         /* Giaccess */
+	case 28: return psg_giaccess(arg_w(2), arg_w(4)); /* Giaccess */
 	case 29: case 30: return 0;                /* Offgibit, Ongibit */
-	case 32: return 0;                         /* Dosound */
+	case 32: return (int32_t)psg_dosound(arg_l(2)); /* Dosound */
 	case 33: return 0;                         /* Setprt */
 	case 34: return (int32_t)KBDVECS;          /* Kbdvbase */
 	case 35: return 0;                         /* Kbrate */

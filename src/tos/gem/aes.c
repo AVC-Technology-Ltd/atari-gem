@@ -684,7 +684,11 @@ static void aes_do(uint32_t pb)
 	case 77:                                          /* graf_handle */
 		IO(0, 1); IO(1, 8); IO(2, 16); IO(3, 16); IO(4, 16);
 		return;
-	case 78: return;                                  /* graf_mouse */
+	case 78:                                          /* graf_mouse */
+		if (II(0) == 256 || II(0) == 257)             /* M_OFF, M_ON */
+			gem_mouse_hide(II(0) == 256, false);
+		IO(0, 1);
+		return;
 	case 79:                                          /* graf_mkstate */
 		wl_wait(1);
 		IO(0, 1); IO(1, mouse_x); IO(2, mouse_y); IO(3, mouse_buttons); IO(4, kbd_state);

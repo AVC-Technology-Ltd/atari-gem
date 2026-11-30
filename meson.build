@@ -34,9 +34,18 @@ gemrun_src = [
 	'src/tos/console.c',
 	'src/tos/bios.c',
 	'src/tos/aes.c',
+	'src/tos/psg.c',
 ]
-gemrun_deps = []
+gemrun_deps = [dependency('threads'), cc.find_library('m', required: false)]
 gemrun_args = [musashi_args]
+
+# Sound goes to PulseAudio (or PipeWire's stand-in for it). Without the
+# library programs still run, silently.
+pulse_dep = dependency('libpulse-simple', required: get_option('sound'))
+if pulse_dep.found()
+	gemrun_deps += pulse_dep
+	gemrun_args += '-DHAVE_PULSE'
+endif
 
 wayland_scanner_dep = dependency('wayland-scanner', native: true, required: false)
 if wayland_scanner_dep.found()

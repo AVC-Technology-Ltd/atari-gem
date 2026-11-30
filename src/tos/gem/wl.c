@@ -722,13 +722,30 @@ static int last_press_x, last_press_y;
 
 static double ptr_sx, ptr_sy;
 static uint32_t enter_serial;
+static int mouse_hidden;
+
+static void set_cursor(uint32_t serial);
+
+void gem_mouse_hide(bool hide, bool reset)
+{
+	int was = mouse_hidden;
+	if (hide)
+		mouse_hidden++;
+	else if (reset || mouse_hidden <= 1)
+		mouse_hidden = 0;
+	else
+		mouse_hidden--;
+	if ((was > 0) != (mouse_hidden > 0))
+		wl_cursor_update();
+}
 
 static void set_cursor(uint32_t serial)
 {
 	/* A program that draws its own mouse pointer on the ST screen gets
 	 * no second one on top. */
 	struct gwindow *w = window_for_surface(pointer_surface);
-	if (w && w->console && screen_hides_cursor()) {
+	if (w && ((w->console && screen_hides_cursor()) ||
+			(mouse_hidden > 0 && !w->dialog))) {
 		wl_pointer_set_cursor(pointer, serial, NULL, 0, 0);
 		return;
 	}
