@@ -222,6 +222,8 @@ void drag_end(struct server *s, double x, double y)
 		} else if (it->path[0]) {
 			transfer(s, paths, n, it->path);
 		}
+	} else if (on_win && control_is_panel(hit.win)) {
+		control_install(s, paths, n);
 	} else if (on_win && hit.win->type == GWIN_FOLDER && !hit.win->folder->programs &&
 			hit.part == PART_CONTENT) {
 		struct folder_state *f = hit.win->folder;

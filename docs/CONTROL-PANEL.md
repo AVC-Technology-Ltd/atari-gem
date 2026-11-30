@@ -11,6 +11,7 @@ it loads real CPX files, not just ours.
 
 - **Desk → Control Panel…** opens the panel. Double-click a module, or
   select it with the arrow keys and press Return.
+- **Dropping `.CPX` files on the panel's window** adds them to it, for you.
 - **Double-clicking a `.CPX` file** in a folder opens just that module, and
   the panel goes away when you close it.
 - Ctrl+Q or the close box quits the panel. One panel runs at a time.
@@ -25,29 +26,34 @@ Two modules come with GEM Desktop:
 ![The GEM Desktop module](screenshots/cpx-desktop.png)
 ![The Clock module](screenshots/cpx-clock.png)
 
-## Its folder
+## Its folders
 
-The panel's folder is `~/.config/gemdesk/panel`, which it sees as drive C:.
+The panel lists the modules in two folders:
 
-```
-panel/
-  CPX/          the modules it lists; add your own here
-  GEMDESK.INF   a link to ../gemdesk.conf, for the GEM Desktop module
-```
+- **The shared CPX folder**, `/usr/local/share/gemdesk/CPX`, for everyone
+  on the computer. GEM Desktop installs its own modules there, and `/CPX` at
+  the top of the System drive leads to it, as `C:\CPX` did on an ST. Adding
+  modules there needs an administrator (`sudo cp SOUND.CPX /CPX/`). The
+  folder can be changed with `cpx_folder=` in `gemdesk.conf`.
+- **Your own**, `~/.config/gemdesk/panel/CPX`. Modules dropped on the
+  panel's window are copied here, and you can copy them in yourself.
 
-Each time the panel opens, the modules that come with GEM Desktop are
-copied into `CPX/` if they are missing or if ours is a newer version. A CPX
-saves its settings into its own file, so the copy there is yours and the
-same version is never overwritten.
+A CPX saves its settings into its own file. When a module from the shared
+folder saves, the panel first copies it into your own folder, and uses
+your copy from then on, so your settings are yours and need no
+administrator. If both folders have a module (by its CPX id), the panel
+lists your copy, unless the shared one is a newer version.
 
-The desktop checks `gemdesk.conf` every second and takes up changes made to
-it from outside, which is how the GEM Desktop module's choices show at once.
+The panel notices modules added or taken away while it is open within a
+second. File names must fit 8.3, as on the ST.
 
-## Adding CPX modules
+`~/.config/gemdesk/panel` is the panel's drive C:, and also holds
+`GEMDESK.INF`, a link to `../gemdesk.conf` for the GEM Desktop module. The
+desktop checks `gemdesk.conf` every second and takes up changes made to it
+from outside, which is how that module's choices show at once.
 
-Copy `.CPX` files into `~/.config/gemdesk/panel/CPX`. File names must fit
-8.3, as on the ST. If two files have the same CPX id, the panel lists the
-newer version.
+When GEM Desktop runs from its build folder without being installed, the
+panel also lists the modules in the source tree's `data/CPX`.
 
 ## How it works
 
@@ -89,12 +95,12 @@ So modules built with Pure C, Lattice or Turbo C see the panel they expect.
 
 The Atari side lives in `atari/` and needs the m68k cross compiler
 (`sudo apt install gcc-m68k-linux-gnu`). `atari/build.sh` builds
-`data/atari/CONTROL.PRG` and `data/atari/cpx/*.CPX`; the built files are
+`data/atari/CONTROL.PRG` and `data/CPX/*.CPX`; the built files are
 checked in, so building the desktop does not need the cross compiler.
 `atari/mkcpx.py` adds the CPX header, with each module's title and icon.
 
-`meson test control` runs the panel headless: it opens Clock, checks that
-its code ran, quits, then opens the GEM Desktop module on its own and
+`meson test control` runs the panel headless, with the modules in a shared
+folder it cannot change: it opens Clock, checks that its code ran, quits, then opens the GEM Desktop module on its own and
 leaves it with OK.
 
 ## Not done yet

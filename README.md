@@ -58,9 +58,10 @@ Double-click one on the desk, or run `gemrun PROGRAM.PRG`. Floppy disk images
 
 Desk → Control Panel… opens Atari's XControl panel, which loads CPX
 modules. Two come with it: **GEM Desktop** (desk colour, sort order, view
-and hover menus, applied as you change them) and **Clock**. Other CPX files
-can be dropped into `~/.config/gemdesk/panel/CPX`, and double-clicking a
-`.CPX` file opens it on its own. Details:
+and hover menus, applied as you change them) and **Clock**. They live in
+`/CPX` on the System drive, shared by everyone. Drop other CPX files on the
+panel's window to add them for yourself, and double-click a `.CPX` file to
+open it on its own. Details:
 [docs/CONTROL-PANEL.md](docs/CONTROL-PANEL.md).
 
 ![The Control Panel](docs/screenshots/control-panel.png)

@@ -7,28 +7,33 @@
  * that gemrun runs like any other, and it loads CPX modules, Atari's
  * Control Panel eXtensions, real ones included.
  *
- * Its folder is ~/.config/gemdesk/panel, which gemrun gives it as C:
+ * It lists the modules in three folders, the first copy of a module
+ * winning unless a later one is a newer version:
  *
- *   panel/CPX/            the modules it lists (ours are copied in, and
- *                         any others can be added); CPX modules save their
- *                         settings into their own files, so these are the
- *                         user's copies
- *   panel/GEMDESK.INF     a link to gemdesk.conf, for the GEM Desktop
- *                         module, which changes the desktop's settings
+ *   C:  ~/.config/gemdesk/panel: CPX\ holds the user's own modules (ones
+ *       dropped on the panel's window are copied here), and the copies the
+ *       panel makes of shared ones when they save their settings, since a
+ *       CPX saves into its own file; GEMDESK.INF is a link to gemdesk.conf,
+ *       for the GEM Desktop module
+ *   E:  the shared folder (cpx_folder in gemdesk.conf, by default
+ *       /usr/local/share/gemdesk/CPX, which /CPX on the System drive leads
+ *       to), where GEM Desktop installs its modules for everyone
+ *   F:  the modules in the source tree, when running from a build folder
  *
  * The desktop looks at gemdesk.conf every second and takes up changes
  * made there, so the module's choices show at once.
  */
 #define _GNU_SOURCE
-#include <dirent.h>
+#include <ctype.h>
 #include <errno.h>
 #include <limits.h>
-#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <wayland-server-core.h>
+#include <wlr/types/wlr_xdg_shell.h>
 #include <unistd.h>
 
 #include <wlr/util/log.h>
@@ -93,20 +98,6 @@ static void mkdir_p(const char *dir)
 	mkdir(p, 0755);
 }
 
-/* A CPX file's version, from its header; -1 if it is not one. */
-static int cpx_version(const char *path)
-{
-	FILE *f = fopen(path, "rb");
-	if (!f)
-		return -1;
-	uint8_t h[10];
-	size_t n = fread(h, 1, sizeof(h), f);
-	fclose(f);
-	if (n != sizeof(h) || h[0] != 0 || h[1] != 100)
-		return -1;
-	return h[8] << 8 | h[9];
-}
-
 static bool copy_file(const char *from, const char *to)
 {
 	FILE *in = fopen(from, "rb");
@@ -133,28 +124,75 @@ static bool copy_file(const char *from, const char *to)
 	return ok;
 }
 
-/* Copy in the modules that come with GEM Desktop: new ones, and newer
- * versions of ones already there. The same version is left alone, since
- * the user's copy holds its saved settings. */
-static void install_modules(const char *data, const char *cpx_dir)
+static bool panel_dir(struct server *s, char *out, size_t size)
 {
-	char src_dir[PATH_MAX];
-	snprintf(src_dir, sizeof(src_dir), "%s/cpx", data);
-	DIR *d = opendir(src_dir);
-	if (!d)
-		return;
-	struct dirent *e;
-	while ((e = readdir(d))) {
-		if (!control_is_cpx(e->d_name))
-			continue;
-		char from[PATH_MAX * 2], to[PATH_MAX * 2];
-		snprintf(from, sizeof(from), "%s/%s", src_dir, e->d_name);
-		snprintf(to, sizeof(to), "%s/%s", cpx_dir, e->d_name);
-		int have = cpx_version(to), ours = cpx_version(from);
-		if (ours >= 0 && have < ours)
-			copy_file(from, to);
+	if (!fs_parent(s->cfg.path, out, size - 16))
+		return false;
+	strcat(out, "/panel");
+	return true;
+}
+
+/* Is this window the Control Panel's? Its program is gemrun running
+ * CONTROL.PRG. */
+bool control_is_panel(struct gwin *win)
+{
+	if (win->type != GWIN_CLIENT || !win->xdg || !win->xdg->base->resource)
+		return false;
+	pid_t pid;
+	wl_client_get_credentials(wl_resource_get_client(win->xdg->base->resource),
+		&pid, NULL, NULL);
+	char path[64], cmd[4096];
+	snprintf(path, sizeof(path), "/proc/%d/cmdline", (int)pid);
+	FILE *f = fopen(path, "rb");
+	if (!f)
+		return false;
+	size_t n = fread(cmd, 1, sizeof(cmd) - 1, f);
+	fclose(f);
+	cmd[n] = 0;
+	for (size_t i = 0; i < n; i += strlen(cmd + i) + 1) {
+		size_t len = strlen(cmd + i);
+		if (len >= 12 && strcmp(cmd + i + len - 12, "/CONTROL.PRG") == 0)
+			return true;
 	}
-	closedir(d);
+	return false;
+}
+
+/* Files dropped on the panel: the CPX modules among them are copied into
+ * the user's own CPX folder, and the panel lists them within a second. */
+void control_install(struct server *s, char **paths, int n)
+{
+	char panel[PATH_MAX];
+	if (!panel_dir(s, panel, sizeof(panel)))
+		return;
+	int done = 0, other = 0;
+	for (int i = 0; i < n; i++) {
+		if (!control_is_cpx(paths[i])) {
+			other++;
+			continue;
+		}
+		/* 8.3 and upper case, as the panel sees it */
+		char name[16];
+		snprintf(name, sizeof(name), "%s", fs_basename(paths[i]));
+		for (char *c = name; *c; c++)
+			*c = (char)toupper((unsigned char)*c);
+		char to[PATH_MAX + 32];
+		snprintf(to, sizeof(to), "%s/CPX/%s", panel, name);
+		if (strcmp(paths[i], to) == 0)
+			continue;
+		if (copy_file(paths[i], to)) {
+			done++;
+		} else {
+			char text[PATH_MAX + 64];
+			snprintf(text, sizeof(text), "Could not add %s\n%s",
+				fs_basename(paths[i]), strerror(errno));
+			alert_show(s, '!', "Control Panel", text, "OK", ALERT_NONE);
+			return;
+		}
+	}
+	if (!done && other)
+		alert_show(s, 'i', "Control Panel",
+			"Only CPX modules can be added to the Control Panel.", "OK",
+			ALERT_NONE);
 }
 
 /* panel/GEMDESK.INF -> ../gemdesk.conf */
@@ -199,12 +237,10 @@ void control_panel_open(struct server *s, const char *cpx)
 	}
 
 	char panel[PATH_MAX], cpx_dir[PATH_MAX + 8];
-	if (!fs_parent(s->cfg.path, panel, sizeof(panel) - 8))
+	if (!panel_dir(s, panel, sizeof(panel)))
 		return;
-	strcat(panel, "/panel");
 	snprintf(cpx_dir, sizeof(cpx_dir), "%s/CPX", panel);
 	mkdir_p(cpx_dir);
-	install_modules(data, cpx_dir);
 	link_settings(s, panel);
 
 	/* A module opened from a folder: its folder is D:, and the panel
@@ -217,9 +253,21 @@ void control_panel_open(struct server *s, const char *cpx)
 		snprintf(d_map, sizeof(d_map), "D=%s", dir);
 		snprintf(arg, sizeof(arg), "D:\\%s", fs_basename(cpx));
 	}
+	/* The shared folders, if they are there. */
+	char e_map[sizeof(s->cfg.cpx_folder) + 4] = "", f_map[PATH_MAX + 8] = "";
+	char bundled[PATH_MAX + 8], folders[40] = "C:\\CPX\\";
+	if (s->cfg.cpx_folder[0] && is_dir(s->cfg.cpx_folder)) {
+		snprintf(e_map, sizeof(e_map), "E=%s", s->cfg.cpx_folder);
+		strcat(folders, " E:\\");
+	}
+	snprintf(bundled, sizeof(bundled), "%s/../CPX", data);
+	if (is_dir(bundled)) {
+		snprintf(f_map, sizeof(f_map), "F=%s", bundled);
+		strcat(folders, " F:\\");
+	}
 	char gemrun[PATH_MAX];
 	find_gemrun(gemrun, sizeof(gemrun));
-	char *argv[10];
+	char *argv[16];
 	int argc = 0;
 	argv[argc++] = gemrun;
 	argv[argc++] = "-w";
@@ -229,9 +277,16 @@ void control_panel_open(struct server *s, const char *cpx)
 		argv[argc++] = "-d";
 		argv[argc++] = d_map;
 	}
+	if (e_map[0]) {
+		argv[argc++] = "-d";
+		argv[argc++] = e_map;
+	}
+	if (f_map[0]) {
+		argv[argc++] = "-d";
+		argv[argc++] = f_map;
+	}
 	argv[argc++] = real;
-	if (cpx)
-		argv[argc++] = arg;
+	argv[argc++] = cpx ? arg : folders;
 	argv[argc] = NULL;
 	spawn_argv(argv);
 }

@@ -87,6 +87,7 @@ struct config {
 	struct accessory accessories[MAX_ACCESSORIES];
 	int n_accessories;
 	char terminal[256];
+	char cpx_folder[256];      /* the Control Panel's shared modules */
 	struct icon_pos icons[MAX_ICON_POS];
 	int n_icons;
 	char path[512];
@@ -480,6 +481,8 @@ void find_gemrun(char *out, size_t size);
 
 /* control.c: the Control Panel (XControl) and its CPX modules */
 bool control_is_cpx(const char *path);
+bool control_is_panel(struct gwin *win);
+void control_install(struct server *s, char **paths, int n);
 void control_panel_open(struct server *s, const char *cpx);  /* cpx may be NULL */
 void control_poll(struct server *s);
 

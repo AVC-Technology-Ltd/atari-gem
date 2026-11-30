@@ -3,13 +3,15 @@
  * SPDX-License-Identifier: MIT
  *
  * Control Panel: an XControl for GEM Desktop. It lists the CPX modules in
- * its folder (C:\CPX unless told otherwise), and runs the one you open in
+ * its folders (C:\CPX unless told otherwise), and runs the one you open in
  * its window, giving it the XControl helper functions (the XCPB): form
  * handling, sliders, pop-up menus, saving settings into the CPX file, and
  * the event loop for modules that want events of their own.
  *
  *   CONTROL.PRG                     the panel, modules from C:\CPX
  *   CONTROL.PRG D:\GAMES\           modules from another folder
+ *   CONTROL.PRG C:\CPX\ E:\         modules from several; the first copy
+ *                                   of a module wins, or a newer version
  *   CONTROL.PRG D:\SOUND.CPX        just that module, then quit
  *
  * It is an ordinary GEM program, run by gemrun like any other, so the
@@ -36,7 +38,10 @@ struct module {
 
 static struct module mods[MAX_CPX];
 static WORD n_mods;
-static char folder[96] = "C:\\CPX\\";
+#define MAX_FOLDERS 4
+static char folders[MAX_FOLDERS][64] = {"C:\\CPX\\"};
+static WORD n_folders = 1;
+#define folder folders[0]              /* the user's own: saved copies go here */
 static WORD direct;                    /* a single CPX given: quit after it */
 
 static WORD win = -1, vdi_handle;
@@ -711,11 +716,53 @@ static WORD XGen_Alert(WORD id)
 	return alert(alerts[id], 1) == 1;
 }
 
+/* A module that is not in the user's own folder (one shared on the System
+ * drive, which the user cannot change) is copied there before it saves,
+ * and the copy is the one used from then on. */
+static WORD own_copy(struct module *m)
+{
+	WORD n = strlen(folder);
+	if (strncmp(m->path, folder, n) == 0)
+		return 1;
+	const char *name = m->path;
+	for (const char *p = m->path; *p; p++)
+		if (*p == '\\' || *p == ':')
+			name = p + 1;
+	char to[110];
+	strcpy(to, folder);
+	strcat(to, name);
+	WORD in = (WORD)Fopen(m->path, 0);
+	if (in < 0)
+		return 0;
+	WORD out = (WORD)Fcreate(to, 0);
+	if (out < 0) {
+		Fclose(in);
+		return 0;
+	}
+	static char buf[4096];
+	LONG got;
+	WORD ok = 1;
+	while (ok && (got = Fread(in, (LONG)sizeof(buf), buf)) > 0)
+		ok = Fwrite(out, got, buf) == got;
+	Fclose(in);
+	Fclose(out);
+	if (!ok) {
+		Fdelete(to);
+		return 0;
+	}
+	strcpy(m->path, to);
+	return 1;
+}
+
 /* Settings go over the start of the module's data segment, in its file. */
 static WORD CPX_Save(void *ptr, LONG num)
 {
 	if (!cur)
 		return 0;
+	if (!own_copy(cur)) {
+		alert(alerts[FILE_ERR], 1);
+		return 0;
+	}
 	WORD fh = (WORD)Fopen(cur->path, 2);
 	if (fh < 0) {
 		alert(alerts[FILE_ERR], 1);
@@ -1050,19 +1097,70 @@ static void add_module(const char *path)
 	n_mods++;
 }
 
-static void scan_folder(void)
+static void scan_folders(void)
 {
 	static char dta[44];
-	char spec[110];
 	Fsetdta(dta);
-	strcpy(spec, folder);
-	strcat(spec, "*.CPX");
-	for (LONG r = Fsfirst(spec, 0); r == 0; r = Fsnext()) {
-		char path[110];
-		strcpy(path, folder);
-		strcat(path, dta + 30);
-		add_module(path);
+	for (WORD f = 0; f < n_folders; f++) {
+		char spec[110];
+		strcpy(spec, folders[f]);
+		strcat(spec, "*.CPX");
+		for (LONG r = Fsfirst(spec, 0); r == 0; r = Fsnext()) {
+			char path[110];
+			strcpy(path, folders[f]);
+			strcat(path, dta + 30);
+			add_module(path);
+		}
 	}
+}
+
+/* What is in the folders, cheaply: names, sizes and times. */
+static unsigned long folders_sum(void)
+{
+	static WORD dta_w[22];             /* word aligned, for reading words */
+	char *dta = (char *)dta_w;
+	Fsetdta(dta);
+	unsigned long sum = 0;
+	for (WORD f = 0; f < n_folders; f++) {
+		char spec[110];
+		strcpy(spec, folders[f]);
+		strcat(spec, "*.CPX");
+		for (LONG r = Fsfirst(spec, 0); r == 0; r = Fsnext()) {
+			sum = sum * 31 + (unsigned long)f + 1;
+			for (WORD i = 11; i < 15; i++)   /* time, date, size */
+				sum = sum * 31 + (UWORD)dta_w[i];
+			for (const char *c = dta + 30; *c; c++)
+				sum = sum * 31 + (unsigned char)*c;
+		}
+	}
+	return sum;
+}
+
+/* Modules added (such as dropped on the window) or taken away: list them
+ * again, keeping the one selected. */
+static unsigned long last_sum;
+
+static void rescan(void)
+{
+	unsigned long sum = folders_sum();
+	if (sum == last_sum)
+		return;
+	last_sum = sum;
+	char was[96] = "";
+	if (selected >= 0 && selected < n_mods)
+		strcpy(was, mods[selected].path);
+	n_mods = 0;
+	scan_folders();
+	selected = n_mods ? 0 : -1;
+	for (WORD i = 0; i < n_mods; i++)
+		if (strcmp(mods[i].path, was) == 0)
+			selected = i;
+	top_row = max_w(0, min_w(top_row, n_mods - ROWS));
+	if (selected >= 0 && selected < top_row)
+		top_row = selected;
+	if (selected >= top_row + ROWS)
+		top_row = selected - ROWS + 1;
+	list_show();
 }
 
 /* ---- running a module ---- */
@@ -1202,11 +1300,26 @@ static void parse_args(char *arg)
 		}
 		return;
 	}
-	if (n < (WORD)sizeof(folder) - 2) {
-		strcpy(folder, arg);
-		if (arg[n - 1] != '\\')
-			strcat(folder, "\\");
+	/* One or more folders, the first being the user's own. */
+	n_folders = 0;
+	while (*arg && n_folders < MAX_FOLDERS) {
+		char *end = arg;
+		while (*end && *end != ' ')
+			end++;
+		WORD len = end - arg;
+		if (len > 0 && len < (WORD)sizeof(folders[0]) - 2) {
+			char *d = folders[n_folders++];
+			memcpy(d, arg, len);
+			d[len] = 0;
+			if (d[len - 1] != '\\')
+				strcat(d, "\\");
+		}
+		while (*end == ' ')
+			end++;
+		arg = end;
 	}
+	if (!n_folders)
+		n_folders = 1;
 }
 
 static void open_window(void)
@@ -1236,8 +1349,10 @@ int main(void)
 		appl_exit();
 		return 1;
 	}
-	if (!direct)
-		scan_folder();
+	if (!direct) {
+		last_sum = folders_sum();
+		scan_folders();
+	}
 	open_window();
 	list_build();
 	graf_mouse(ARROW, 0);
@@ -1250,8 +1365,10 @@ int main(void)
 		list_show();
 		for (WORD done = 0; !done;) {
 			WORD msg[8], mx, my, mb, ks, key, clicks;
-			WORD ev = evnt_multi(MU_MESAG | MU_BUTTON | MU_KEYBD, 2, 1, 1,
-				0, 0, msg, 0, &mx, &my, &mb, &ks, &key, &clicks);
+			WORD ev = evnt_multi(MU_MESAG | MU_BUTTON | MU_KEYBD | MU_TIMER, 2, 1, 1,
+				0, 0, msg, 1000L, &mx, &my, &mb, &ks, &key, &clicks);
+			if (ev & MU_TIMER)
+				rescan();
 			WORD open = -1;
 			if (ev & MU_MESAG) {
 				switch (msg[0]) {

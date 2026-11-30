@@ -22,7 +22,7 @@ OUT=../data/atari
 MKPRG=../tests/tos/src/mkprg.py
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-mkdir -p "$OUT/cpx"
+mkdir -p "$OUT" ../data/CPX
 
 # link SCRIPT OUTPUT OBJECTS...: link twice (at 0 and at 16 MB) and let
 # mkprg.py find the relocations from the difference.
@@ -54,5 +54,5 @@ for c in cpx/*.c; do
 	$CC $CFLAGS -c -o "$tmp/$name.o" "$c"
 	link lib/cpx.ld "$tmp/$name.prg" "$tmp/cpxstart.o" "$tmp/$name.o" \
 		"$tmp/invoke.o" "$tmp/gem.o"
-	python3 ./mkcpx.py "$name" "$tmp/$name.prg" "$OUT/cpx/$(echo "$name" | tr a-z A-Z).CPX"
+	python3 ./mkcpx.py "$name" "$tmp/$name.prg" "../data/CPX/$(echo "$name" | tr a-z A-Z).CPX"
 done
