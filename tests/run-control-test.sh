@@ -18,7 +18,7 @@ export XDG_RUNTIME_DIR="$WORK/run" HOME="$WORK/home"
 mkdir -m 700 "$XDG_RUNTIME_DIR" "$HOME"
 unset WAYLAND_DISPLAY DISPLAY
 desk=
-trap 'kill $desk 2>/dev/null; wait $desk 2>/dev/null; rm -rf "$WORK"' EXIT
+trap 'kill $desk 2>/dev/null; wait $desk 2>/dev/null; chmod -R u+w "$WORK"; rm -rf "$WORK"' EXIT
 
 # start_desk: a fresh headless desktop, so that the panel's window opens
 # in the same place each time (the top left)
@@ -44,10 +44,13 @@ start_desk() {
 }
 start_desk
 
-# The panel's folder, as GEM Desktop sets it up.
+# The panel's folder, as GEM Desktop sets it up, and the shared modules
+# in a folder the user cannot change, as on the System drive.
 PANEL="$HOME/.config/gemdesk/panel"
-mkdir -p "$PANEL/CPX"
-cp "$DATA"/atari/cpx/*.CPX "$PANEL/CPX/"
+SHARED="$WORK/shared"
+mkdir -p "$PANEL/CPX" "$SHARED"
+cp "$DATA"/CPX/*.CPX "$SHARED/"
+chmod a-w "$SHARED" "$SHARED"/*
 printf 'desk_colour=Meadow\nhover_menus=true\nview=icons\nsort=name\n' \
 	>"$HOME/.config/gemdesk/gemdesk.conf"
 ln -s ../gemdesk.conf "$PANEL/GEMDESK.INF"
@@ -78,7 +81,8 @@ wait_exit() {
 	return 124
 }
 
-"$GEMRUN" -t -w -C "$PANEL" "$DATA/atari/CONTROL.PRG" >"$WORK/cp.log" 2>&1 &
+"$GEMRUN" -t -w -C "$PANEL" -d "E=$SHARED" "$DATA/atari/CONTROL.PRG" \
+	'C:\CPX\ E:\' >"$WORK/cp.log" 2>&1 &
 cp=$!
 sleep 2
 focus
@@ -100,7 +104,7 @@ fi
 echo "ok   Control Panel lists modules and runs an event CPX"
 
 start_desk
-"$GEMRUN" -w -C "$PANEL" -d "D=$PANEL/CPX" "$DATA/atari/CONTROL.PRG" \
+"$GEMRUN" -w -C "$PANEL" -d "D=$SHARED" "$DATA/atari/CONTROL.PRG" \
 	'D:\DESKTOP.CPX' >"$WORK/dk.log" 2>&1 &
 dk=$!
 sleep 2

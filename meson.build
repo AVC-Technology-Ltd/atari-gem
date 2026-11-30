@@ -170,11 +170,16 @@ gemdesk = executable('gemdesk',
 )
 
 # The Control Panel and the CPX modules that come with it, built from
-# atari/ by atari/build.sh (a 68000 cross compiler) and checked in.
+# atari/ by atari/build.sh (a 68000 cross compiler) and checked in. The
+# modules go in the shared CPX folder, where an administrator can add
+# others for everyone, and /CPX at the top of the System drive leads to it,
+# as C:\CPX did on an ST.
 install_data('data/atari/CONTROL.PRG',
 	install_dir: get_option('datadir') / 'gemdesk' / 'atari')
-install_data('data/atari/cpx/CLOCK.CPX', 'data/atari/cpx/DESKTOP.CPX',
-	install_dir: get_option('datadir') / 'gemdesk' / 'atari' / 'cpx')
+install_data('data/CPX/CLOCK.CPX', 'data/CPX/DESKTOP.CPX',
+	install_dir: get_option('datadir') / 'gemdesk' / 'CPX')
+install_symlink('CPX', install_dir: '/',
+	pointing_to: get_option('prefix') / get_option('datadir') / 'gemdesk' / 'CPX')
 
 install_data('data/gemdesk.desktop',
 	install_dir: get_option('datadir') / 'wayland-sessions')

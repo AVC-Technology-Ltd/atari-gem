@@ -10,6 +10,7 @@
  *   view=icons            (icons | text)
  *   sort=name             (name | date | size | type)
  *   terminal=foot
+ *   cpx_folder=/usr/local/share/gemdesk/CPX   (shared Control Panel modules)
  *   accessory=Terminal|foot
  *   icon=home:24,40       (saved desktop icon positions)
  *
@@ -25,6 +26,10 @@
 #include <unistd.h>
 
 #include "server.h"
+
+#ifndef GEMDESK_DATADIR
+#define GEMDESK_DATADIR "/usr/local/share/gemdesk"
+#endif
 
 static const char *sort_names[] = {"name", "date", "size", "type"};
 
@@ -68,6 +73,7 @@ static void defaults(struct config *cfg)
 	cfg->hover_menus = true;
 	cfg->view = VIEW_ICONS;
 	cfg->sort = SORT_NAME;
+	snprintf(cfg->cpx_folder, sizeof(cfg->cpx_folder), "%s/CPX", GEMDESK_DATADIR);
 	static const char *terms[] = {"foot", "lxterminal", "kgx", "gnome-terminal",
 		"xfce4-terminal", "alacritty", "kitty", "x-terminal-emulator", NULL};
 	static const char *browsers[] = {"chromium", "chromium-browser", "firefox",
@@ -133,6 +139,8 @@ void config_load(struct config *cfg)
 					cfg->sort = i;
 		} else if (strcmp(k, "terminal") == 0) {
 			snprintf(cfg->terminal, sizeof(cfg->terminal), "%s", v);
+		} else if (strcmp(k, "cpx_folder") == 0) {
+			snprintf(cfg->cpx_folder, sizeof(cfg->cpx_folder), "%s", v);
 		} else if (strcmp(k, "accessory") == 0) {
 			const char *bar = strchr(v, '|');
 			if (!bar)
@@ -191,6 +199,7 @@ void config_save(struct config *cfg)
 	fprintf(f, "view=%s\n", cfg->view == VIEW_TEXT ? "text" : "icons");
 	fprintf(f, "sort=%s\n", sort_names[cfg->sort]);
 	fprintf(f, "terminal=%s\n", cfg->terminal);
+	fprintf(f, "cpx_folder=%s\n", cfg->cpx_folder);
 	for (int i = 0; i < cfg->n_accessories; i++)
 		fprintf(f, "accessory=%s|%s\n", cfg->accessories[i].name,
 			cfg->accessories[i].command);
