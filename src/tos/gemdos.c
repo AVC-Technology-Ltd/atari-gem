@@ -775,11 +775,27 @@ static const char *gemdos_name(int fn)
 	return "?";
 }
 
+static int32_t gemdos_do(void);
+
+/* With -t, each call with its argument words and what it gave back, so a
+ * program's own reckoning (buffer sizes and so on) can be followed. */
 int32_t gemdos_call(void)
 {
 	int fn = arg_w(0);
-	if (M.trace)
-		tos_log("GEMDOS $%02X %s", fn, gemdos_name(fn));
+	if (!M.trace)
+		return gemdos_do();
+	char args[64] = "";
+	for (int i = 1; i <= 6; i++)
+		snprintf(args + strlen(args), sizeof(args) - strlen(args), " %04X", arg_w(2 * i));
+	tos_log("GEMDOS $%02X %s:%s", fn, gemdos_name(fn), args);
+	int32_t r = gemdos_do();
+	tos_log("  -> $%08X (%d)", (uint32_t)r, r);
+	return r;
+}
+
+static int32_t gemdos_do(void)
+{
+	int fn = arg_w(0);
 	char buf[PATH_MAX];
 
 	switch (fn) {
