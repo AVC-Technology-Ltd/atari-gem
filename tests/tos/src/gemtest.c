@@ -521,10 +521,16 @@ int main(void)
 	short autotest = has_word("AUTO");
 	if (has_word("HIDE") || has_word("SHOW")) {
 		/* A game's main loop: hide the pointer, then poll for a while. */
-		for (short i = 0; i < 300; i++) {
+		/* Until a click or key (a minute at most), so it can be
+		 * checked by eye. */
+		short mx, my, mb, ks;
+		for (short i = 0; i < 3000; i++) {
 			if (i == 100 && has_word("HIDE"))
 				graf_mouse(256);
 			Vsync();
+			graf_mkstate(&mx, &my, &mb, &ks);
+			if (i > 100 && (mb || Bconstat(2)))
+				break;
 		}
 		Cconws("HIDE DONE\r\n");
 		appl_exit();

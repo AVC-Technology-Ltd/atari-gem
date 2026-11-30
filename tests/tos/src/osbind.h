@@ -75,6 +75,7 @@
 #define Fsfirst(p, a)       TRAP_WLW(1, 0x4E, p, a)
 #define Fsnext()            TRAP_W(1, 0x4F)
 #define Frename(o, n)       TRAP_WWLL(1, 0x56, 0, o, n)
+#define Bconstat(d)         TRAP_WW(13, 1, d)
 #define Getrez()            TRAP_W(14, 4)
 #define Supexec(f)          TRAP_WL(14, 38, f)
 #define Giaccess(d, r)      TRAP_WWW(14, 28, d, r)

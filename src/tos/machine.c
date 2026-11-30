@@ -392,6 +392,7 @@ static void build_low_memory(void)
 	mem_w32(j, 0x5F4D4348); mem_w32(j + 4, 0); j += 8;           /* _MCH: ST */
 	mem_w32(j, 0x5F465055); mem_w32(j + 4, 0); j += 8;           /* _FPU: none */
 	mem_w32(j, 0x5F56444F); mem_w32(j + 4, 0); j += 8;           /* _VDO: ST */
+	mem_w32(j, 0x5F534E44); mem_w32(j + 4, 1); j += 8;           /* _SND: YM2149 */
 	mem_w32(j, 0x47454D52); mem_w32(j + 4, 0x00000001); j += 8;  /* GEMR: gemrun */
 	mem_w32(j, 0); mem_w32(j + 4, COOKIE_SLOTS);                 /* end, size */
 
