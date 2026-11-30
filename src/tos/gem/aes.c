@@ -445,6 +445,7 @@ static void aes_do(uint32_t pb);
 /* With -t, each call with its int_in words and what it put in int_out. */
 void aes_call(uint32_t pb)
 {
+	history_at("aes", (int16_t)mem_r16(mem_r32(pb)));
 	if (!M.trace) {
 		aes_do(pb);
 		return;

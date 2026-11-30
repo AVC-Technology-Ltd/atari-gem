@@ -59,6 +59,7 @@ static void tables_init(void)
 int32_t bios_call(void)
 {
 	int fn = arg_w(0);
+	history_at("bios", fn);
 	if (M.trace)
 		tos_log("BIOS %d", fn);
 	switch (fn) {
@@ -119,6 +120,7 @@ static int32_t xbios_gettime(void)
 int32_t xbios_call(void)
 {
 	int fn = arg_w(0);
+	history_at("xbios", fn);
 	if (M.trace)
 		tos_log("XBIOS %d", fn);
 	tables_init();

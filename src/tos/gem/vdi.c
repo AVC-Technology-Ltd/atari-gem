@@ -1332,6 +1332,7 @@ void vdi_call(uint32_t pb)
 	ptsout = mem_r32(pb + 16);
 	int op = CI(0), nptsin = CI(1), nintin = CI(3), sub = CI(5);
 	int handle = CI(6);
+	history_at("vdi", op);
 	if (M.trace) {
 		char line[160];
 		int n = snprintf(line, sizeof(line), "VDI %d.%d (handle %d) pts", op, sub, handle);

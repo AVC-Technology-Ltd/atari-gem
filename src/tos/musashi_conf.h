@@ -23,6 +23,11 @@ int tos_illegal_hook(int opcode);
 /* A word or long access at an odd address bombs on a real 68000. */
 #define M68K_EMULATE_ADDRESS_ERROR  1
 
+/* GEMRUN_HISTORY keeps the last instructions run, for debugging. */
+void tos_instr_hook(unsigned int pc);
+#define M68K_INSTRUCTION_HOOK       2 /* M68K_OPT_SPECIFY_HANDLER */
+#define M68K_INSTRUCTION_CALLBACK(pc) tos_instr_hook(pc)
+
 #include "m68kconf.h"
 
 #endif

@@ -363,6 +363,7 @@ static void build_low_memory(void)
 
 bool machine_init(uint32_t ram_size, int cpu)
 {
+	history_setup();
 	memset(&M, 0, sizeof(M));
 	if (ram_size < (1u << 20))
 		ram_size = 1u << 20;
@@ -454,6 +455,79 @@ static const char *crash_names[] = {
 	"Line-A", "Line-F (no FPU on an ST)",
 };
 
+/* ---- instruction history (GEMRUN_HISTORY) ---- */
+
+#define HIST 128
+static struct { uint32_t pc, r[16]; } hist[HIST];
+static unsigned hist_pos;
+static bool hist_on;
+static char hist_kind[16];
+static int hist_op = -1, hist_left = 1;
+
+void tos_instr_hook(unsigned int pc)
+{
+	if (!hist_on || M.in_os)
+		return;
+	unsigned i = hist_pos++ % HIST;
+	hist[i].pc = pc;
+	for (int r = 0; r < 16; r++)
+		hist[i].r[r] = m68k_get_reg(NULL, (m68k_register_t)(M68K_REG_D0 + r));
+}
+
+void history_setup(void)
+{
+	const char *h = getenv("GEMRUN_HISTORY");
+	if (!h || !*h)
+		return;
+	hist_on = true;
+	char kind[16];
+	int n = 1;
+	unsigned op;
+	if (sscanf(h, "%15[a-z]:%x:%d", kind, &op, &n) >= 2) {
+		snprintf(hist_kind, sizeof(hist_kind), "%s", kind);
+		/* AES and VDI opcodes are usually written in decimal. */
+		if (!strcmp(kind, "aes") || !strcmp(kind, "vdi"))
+			sscanf(h, "%*[a-z]:%u", &op);
+		hist_op = (int)op;
+		hist_left = n > 0 ? n : 1;
+	}
+}
+
+static void history_dump(const char *why)
+{
+	if (!hist_on)
+		return;
+	tos_log("the last instructions before %s (registers that changed):", why);
+	unsigned n = hist_pos < HIST ? hist_pos : HIST;
+	uint32_t prev[16];
+	bool have_prev = false;
+	for (unsigned k = 0; k < n; k++) {
+		unsigned i = (hist_pos - n + k) % HIST;
+		char dis[100], line[400];
+		m68k_disassemble(dis, hist[i].pc, (unsigned)cpu_type);
+		int len = snprintf(line, sizeof(line), "  $%06X  %-28s", hist[i].pc, dis);
+		for (int r = 0; r < 16 && len < 380; r++)
+			if (!have_prev || hist[i].r[r] != prev[r])
+				len += snprintf(line + len, sizeof(line) - (size_t)len, " %c%d=%X",
+					r < 8 ? 'D' : 'A', r & 7, hist[i].r[r]);
+		tos_log("%s", line);
+		memcpy(prev, hist[i].r, sizeof(prev));
+		have_prev = true;
+	}
+}
+
+void history_at(const char *kind, int op)
+{
+	if (!hist_on || op != hist_op || strcmp(kind, hist_kind) || hist_left <= 0)
+		return;
+	if (--hist_left == 0) {
+		char why[40];
+		bool dec = !strcmp(kind, "aes") || !strcmp(kind, "vdi");
+		snprintf(why, sizeof(why), dec ? "%s call %d" : "%s call $%X", kind, op);
+		history_dump(why);
+	}
+}
+
 static void crash(int vector)
 {
 	uint32_t sp = ssp();
@@ -486,6 +560,7 @@ static void crash(int vector)
 			r == M68K_REG_A0 ? " /" : " ", r < M68K_REG_A0 ? 'D' : 'A', r & 7,
 			m68k_get_reg(NULL, (m68k_register_t)r));
 	tos_log("  registers:%s USP=%08X", regs, m68k_get_reg(NULL, M68K_REG_USP));
+	history_dump("the crash");
 	gem_crash_alert(gemrun_program_name(), vector, crash_names[vector - 2], pc);
 	machine_exit(-vector);
 }
