@@ -119,6 +119,8 @@ int main(void)
 	check(Sversion() == 0x2000, "Sversion reports GEMDOS 0.20");
 	check(Getrez() == 2, "Getrez reports ST high");
 	check(Dgetdrv() == 2, "current drive is C:");
+	char *env = *(char **)(_basepage + 0x2C);
+	check(env != 0 && env[0] != 0, "the basepage has an environment");
 
 	/* Memory */
 	long largest = Malloc(-1L);

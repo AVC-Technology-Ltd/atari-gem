@@ -494,26 +494,53 @@ static struct parent {
 static int depth;
 static uint32_t cur_dta;
 
-static uint32_t make_env(uint32_t owner)
+/* A copy of the parent's environment, as TOS gives a child when Pexec
+ * gets none, or a minimal one (PATH= and the end). */
+static uint32_t make_env(uint32_t parent)
 {
-	/* A minimal environment: PATH= and the end. */
-	static const char env[] = "PATH=C:\\\0\0";
-	uint32_t a = mem_alloc(sizeof(env), owner);
+	static const char def[] = "PATH=C:\\\0\0";
+	uint32_t from = parent ? mem_r32(parent + BP_ENV) : 0;
+	uint32_t len = 0;
+	if (from && mem_ptr(from, 2)) {
+		while (len < 8192 && mem_ptr(from + len, 2) &&
+				(mem_r8(from + len) || mem_r8(from + len + 1)))
+			len++;
+		len += 2;
+		if (len > 8192)
+			from = 0;
+	} else {
+		from = 0;
+	}
+	uint32_t size = from ? len : (uint32_t)sizeof(def);
+	uint32_t a = mem_alloc(size, 0);
 	if (a)
-		for (uint32_t i = 0; i < sizeof(env); i++)
-			mem_w8(a + i, (uint8_t)env[i]);
+		for (uint32_t i = 0; i < size; i++)
+			mem_w8(a + i, from ? mem_r8(from + i) : (uint8_t)def[i]);
 	return a;
 }
 
 static uint32_t create_basepage(const char *cmdline, uint32_t env, uint32_t parent)
 {
+	/* The environment first: the basepage then takes all the memory left
+	 * (and before, it left none for this, so programs got no p_env). */
+	bool own_env = !env;
+	if (own_env)
+		env = make_env(parent);
 	uint32_t size = mem_largest();
-	if (size < 0x1000)
+	if (size < 0x1000) {
+		if (own_env && env)
+			mem_free_block(env);
 		return 0;
+	}
 	uint32_t bp = mem_alloc(size, 0);
-	if (!bp)
+	if (!bp) {
+		if (own_env && env)
+			mem_free_block(env);
 		return 0;
+	}
 	blocks[find_block(bp)].owner = bp;
+	if (own_env && env && find_block(env) >= 0)
+		blocks[find_block(env)].owner = bp;
 	uint8_t *p = mem_ptr(bp, BP_SIZE);
 	memset(p, 0, BP_SIZE);
 	mem_w32(bp + BP_LOWTPA, bp);
@@ -523,7 +550,7 @@ static uint32_t create_basepage(const char *cmdline, uint32_t env, uint32_t pare
 	mem_w32(bp + BP_BBASE, bp + BP_SIZE);
 	mem_w32(bp + BP_DTA, bp + BP_CMDLIN);
 	mem_w32(bp + BP_PARENT, parent);
-	mem_w32(bp + BP_ENV, env ? env : make_env(bp));
+	mem_w32(bp + BP_ENV, env);
 	mem_w8(bp + BP_DEFDRV, (uint8_t)drive_default());
 	size_t n = cmdline ? strlen(cmdline) : 0;
 	if (n > 125) {

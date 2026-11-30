@@ -690,11 +690,24 @@ static int edit_key(uint32_t t, int o, int idx, uint16_t key)
 		if (idx > 0) idx--;
 	} else if (scan == 0x4D) {
 		if (idx < len) idx++;
-	} else if (c >= ' ' && len < max && valid_char(t, o, idx, &c)) {
-		for (int i = len; i >= idx; i--)
-			mem_w8(txt + (uint32_t)i + 1, mem_r8(txt + (uint32_t)i));
-		mem_w8(txt + (uint32_t)idx, c);
-		idx++;
+	} else if (c >= ' ' && max > 0) {
+		/* A full field takes the key in place of its last character, as
+		 * GEM does: a field filled in advance ("DDMMYYYY") can be typed
+		 * over after Backspace or Esc, or from its end. */
+		bool full = len >= max;
+		int at = full && idx >= max ? max - 1 : idx;
+		if (valid_char(t, o, at, &c)) {
+			if (full) {
+				for (int i = max - 1; i > at; i--)
+					mem_w8(txt + (uint32_t)i, mem_r8(txt + (uint32_t)i - 1));
+				mem_w8(txt + (uint32_t)max, 0);
+			} else {
+				for (int i = len; i >= at; i--)
+					mem_w8(txt + (uint32_t)i + 1, mem_r8(txt + (uint32_t)i));
+			}
+			mem_w8(txt + (uint32_t)at, c);
+			idx = at + 1;
+		}
 	}
 	return idx;
 }

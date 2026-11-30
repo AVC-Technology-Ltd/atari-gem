@@ -453,12 +453,18 @@ static void crash(int vector)
 	/* What it was doing, for working out why: the code it stopped at
 	 * (which may be past the instruction, for a bus error), and whether
 	 * it was in supervisor mode. */
-	char code[80] = "";
-	for (int i = 0; i < 8; i++)
+	char code[160] = "";
+	for (int i = 0; i < 20; i++)
 		snprintf(code + strlen(code), sizeof(code) - strlen(code), " %04X",
-			mem_r16((pc & ~1u) - 6 + 2u * (uint32_t)i));
+			mem_r16((pc & ~1u) - 24 + 2u * (uint32_t)i));
 	tos_log("  %s mode, SR $%04X; code from $%06X:%s", sr & 0x2000 ?
-		"supervisor" : "user", sr, (pc & ~1u) - 6, code);
+		"supervisor" : "user", sr, (pc & ~1u) - 24, code);
+	char regs[200] = "";
+	for (int r = M68K_REG_D0; r <= M68K_REG_A6; r++)
+		snprintf(regs + strlen(regs), sizeof(regs) - strlen(regs), "%s%c%d=%08X",
+			r == M68K_REG_A0 ? " /" : " ", r < M68K_REG_A0 ? 'D' : 'A', r & 7,
+			m68k_get_reg(NULL, (m68k_register_t)r));
+	tos_log("  registers:%s USP=%08X", regs, m68k_get_reg(NULL, M68K_REG_USP));
 	gem_crash_alert(gemrun_program_name(), vector, crash_names[vector - 2], pc);
 	machine_exit(-vector);
 }

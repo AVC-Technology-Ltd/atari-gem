@@ -440,7 +440,32 @@ static const char *aes_name(int op)
 	}
 }
 
+static void aes_do(uint32_t pb);
+
+/* With -t, each call with its int_in words and what it put in int_out. */
 void aes_call(uint32_t pb)
+{
+	if (!M.trace) {
+		aes_do(pb);
+		return;
+	}
+	uint32_t ctl = mem_r32(pb), in = mem_r32(pb + 8), out = mem_r32(pb + 12);
+	int op = (int16_t)mem_r16(ctl), nin = (int16_t)mem_r16(ctl + 2);
+	char args[128] = "";
+	for (int i = 0; i < nin && i < 16; i++)
+		snprintf(args + strlen(args), sizeof(args) - strlen(args), " %04X",
+			mem_r16(in + 2u * (uint32_t)i));
+	tos_log("AES %d %s:%s", op, aes_name(op), args);
+	aes_do(pb);
+	int nout = (int16_t)mem_r16(ctl + 4);
+	char res[128] = "";
+	for (int i = 0; i < nout && i < 8; i++)
+		snprintf(res + strlen(res), sizeof(res) - strlen(res), " %04X",
+			mem_r16(out + 2u * (uint32_t)i));
+	tos_log("  -> %s", res);
+}
+
+static void aes_do(uint32_t pb)
 {
 	control = mem_r32(pb);
 	global = mem_r32(pb + 4);
@@ -449,8 +474,6 @@ void aes_call(uint32_t pb)
 	addr_in = mem_r32(pb + 16);
 	addr_out = mem_r32(pb + 20);
 	int op = (int16_t)mem_r16(control);
-	if (M.trace)
-		tos_log("AES %d %s", op, aes_name(op));
 	IO(0, 1);
 
 	switch (op) {
