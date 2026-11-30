@@ -437,6 +437,30 @@ int main(void)
 		short user_ok = user_calls > 0 && user_seen_obj == 1 && user_seen_parm == 0x1234L &&
 			user_seen_x == x + 20 && user_seen_w == 160;
 		Cconws(user_ok ? "USERDEF OK\r\n" : "USERDEF FAILED\r\n");
+
+		/* form_keybd: a letter is left for objc_edit, Tab moves on, and
+		 * Return picks the default button */
+		static char t1[8] = "", t2[8] = "";
+		static TEDINFO ted[2] = {
+			{t1, "____", "9999", 3, 0, 0, 0x1180, 0, 0, 5, 5},
+			{t2, "____", "9999", 3, 0, 0, 0x1180, 0, 0, 5, 5},
+		};
+		static OBJECT form[4] = {
+			{-1, 1, 3, 0x14, 0x00, 0, 0x1100L, 0, 0, 200, 80},
+			{2, -1, -1, 0x1D, 0x08, 0, (long)&ted[0], 8, 8, 64, 16},
+			{3, -1, -1, 0x1D, 0x08, 0, (long)&ted[1], 8, 32, 64, 16},
+			{0, -1, -1, 0x1A, 0x27, 0, (long)"OK", 100, 50, 64, 20},
+		};
+		short nx, k, go;
+		short kb_ok = 1;
+		go = form_keybd(form, 1, 1, 0x0231, &nx, &k);      /* '1' */
+		kb_ok &= go == 1 && nx == 1 && k == 0x0231;
+		go = form_keybd(form, 1, 1, 0x0F09, &nx, &k);      /* Tab */
+		kb_ok &= go == 1 && nx == 2 && k == 0;
+		go = form_keybd(form, 2, 2, 0x1C0D, &nx, &k);      /* Return */
+		kb_ok &= go == 0 && nx == 3 && k == 0;
+		Cconws(kb_ok ? "KEYBD OK\r\n" : "KEYBD FAILED\r\n");
+		ok &= kb_ok;
 		wind_close(win);
 		wind_delete(win);
 		v_clsvwk(vh);

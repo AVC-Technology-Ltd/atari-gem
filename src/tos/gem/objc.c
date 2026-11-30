@@ -2108,9 +2108,31 @@ void objc_dispatch(int op, uint32_t control, uint32_t global, uint32_t int_in,
 		IO(1, r.x); IO(2, r.y); IO(3, r.w); IO(4, r.h);
 		break;
 	}
-	case 55:                                          /* form_keybd */
-		IO(0, 1); IO(1, II(1)); IO(2, II(2));
+	case 55: {                                        /* form_keybd */
+		/* in: object, key, next object; out: go on, next object, key
+		 * left for objc_edit (0 when it was used here) */
+		int obj = II(0), next = II(2);
+		uint16_t key = (uint16_t)II(1);
+		uint8_t c = (uint8_t)key, scan = (uint8_t)(key >> 8);
+		int go_on = 1;
+		if (c == '\r' || scan == 0x72) {           /* Return: the default button */
+			int d = find_flag(t, DEFAULT);
+			if (d >= 0) {
+				mem_w16(OB_STATE(t, d), mem_r16(OB_STATE(t, d)) | SELECTED);
+				redraw_obj(t, d);
+				next = d;
+				go_on = 0;
+			}
+			key = 0;
+		} else if (c == '\t' || scan == 0x50 || scan == 0x48) {
+			int dir = scan == 0x48 || (c == '\t' && (kbd_state & 3)) ? -1 : 1;
+			int n = next_editable(t, obj > 0 ? obj : 0, dir);
+			next = n >= 0 ? n : obj;
+			key = 0;
+		}
+		IO(0, go_on); IO(1, next); IO(2, key);
 		break;
+	}
 	case 56: {                                        /* form_button */
 		int edit = -1, idx = 0;
 		int r = click(t, II(0), II(1), &edit, &idx);

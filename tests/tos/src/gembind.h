@@ -105,6 +105,15 @@ static short form_dial(short op, short x, short y, short w, short h)
 }
 static short form_alert(short def, const char *s)
 { int_in[0] = def; addr_in[0] = (long)s; return aes(52, 1, 1, 1, 0); }
+static short form_keybd(OBJECT *t, short obj, short next, short key,
+	short *onext, short *okey)
+{
+	addr_in[0] = (long)t;
+	int_in[0] = obj; int_in[1] = key; int_in[2] = next;
+	aes(55, 3, 3, 1, 0);
+	*onext = int_out[1]; *okey = int_out[2];
+	return int_out[0];
+}
 static short form_center(OBJECT *t, short *x, short *y, short *w, short *h)
 {
 	addr_in[0] = (long)t;

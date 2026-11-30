@@ -44,12 +44,13 @@ echo "ok   GEM window, menus and drawing on the desktop"
 
 out=$(timeout 30 "$GEMRUN" "$WORK/GEMTEST.PRG" EMBED 2>&1); code=$?
 if [ $code -ne 0 ] || ! printf '%s' "$out" | grep -q "EMBED OK" ||
-		! printf '%s' "$out" | grep -q "USERDEF OK"; then
+		! printf '%s' "$out" | grep -q "USERDEF OK" ||
+		! printf '%s' "$out" | grep -q "KEYBD OK"; then
 	echo "FAIL resource built into a program: exit code $code"
 	echo "$out"
 	exit 1
 fi
-echo "ok   trees built into a program, with a USERDEF object it draws"
+echo "ok   trees built into a program, USERDEF objects and form_keybd"
 
 cp "$HERE/FONTS.PRG" "$WORK/"
 out=$(timeout 30 "$GEMRUN" "$WORK/FONTS.PRG" AUTO 2>&1); code=$?
