@@ -197,6 +197,14 @@ static void draw_bits(cairo_t *cr, uint32_t data, int wb, int hl, double x, doub
 static uint32_t edit_tree;
 static int edit_obj = -1, edit_idx;
 
+/* USERDEF (G_PROGDEF) objects met while drawing, for objc_draw to have
+ * the program draw them. */
+#define MAX_USERDEFS 64
+struct userdef { uint32_t t; int obj, x, y, w, h; };
+struct userdefs { struct userdef o[MAX_USERDEFS]; int n; };
+static struct userdefs *user_list;
+static int user_prev_state = -1;     /* objc_change's old state */
+
 static void draw_one(cairo_t *cr, uint32_t t, int o, int x, int y)
 {
 	int w = ow(OB_W(t, o)), h = ow(OB_H(t, o));
@@ -308,15 +316,17 @@ static void draw_one(cairo_t *cr, uint32_t t, int o, int x, int y)
 		inverted_done = true;
 		break;
 	}
-	case G_USERDEF: {
-		static bool told;
-		if (!told) {
-			told = true;
-			tos_log("objects drawn by the program itself (USERDEF) are not "
-				"supported yet");
+	case G_USERDEF:
+		/* The program draws it, once the rest is drawn (objc_draw). */
+		if (user_list && user_list->n < MAX_USERDEFS) {
+			bool seen = false;
+			for (int i = 0; i < user_list->n; i++)
+				seen |= user_list->o[i].t == t && user_list->o[i].obj == o;
+			if (!seen)
+				user_list->o[user_list->n++] = (struct userdef){t, o, x, y, w, h};
 		}
+		inverted_done = true;    /* its routine shows the state itself */
 		break;
-	}
 	default:
 		break;
 	}
@@ -372,13 +382,53 @@ static void draw_req(cairo_t *cr, void *data)
 	draw_tree(cr, d->tree, d->start, d->px, d->py, d->depth);
 }
 
+/* Have the program draw a USERDEF object: its USERBLK holds the routine
+ * and a value for it, and the routine gets a PARMBLK on the stack. */
+static void draw_userdef(const struct userdef *u, struct grect clip, int prev)
+{
+	uint32_t blk = obj_spec(u->t, u->obj);
+	uint32_t code = blk ? mem_r32(blk) : 0;
+	if (!code)
+		return;
+	int x1 = u->x > clip.x ? u->x : clip.x, y1 = u->y > clip.y ? u->y : clip.y;
+	int x2 = u->x + u->w < clip.x + clip.w ? u->x + u->w : clip.x + clip.w;
+	int y2 = u->y + u->h < clip.y + clip.h ? u->y + u->h : clip.y + clip.h;
+	if (x2 <= x1 || y2 <= y1)
+		return;
+	int state = mem_r16(OB_STATE(u->t, u->obj));
+	uint8_t pb[30];
+	int16_t words[11] = {(int16_t)u->obj, (int16_t)(prev >= 0 ? prev : state), (int16_t)state,
+		(int16_t)u->x, (int16_t)u->y, (int16_t)u->w, (int16_t)u->h,
+		(int16_t)x1, (int16_t)y1, (int16_t)(x2 - x1), (int16_t)(y2 - y1)};
+	pb[0] = (uint8_t)(u->t >> 24); pb[1] = (uint8_t)(u->t >> 16);
+	pb[2] = (uint8_t)(u->t >> 8); pb[3] = (uint8_t)u->t;
+	for (int i = 0; i < 11; i++) {
+		pb[4 + 2 * i] = (uint8_t)((uint16_t)words[i] >> 8);
+		pb[5 + 2 * i] = (uint8_t)words[i];
+	}
+	uint32_t parm = mem_r32(blk + 4);
+	pb[26] = (uint8_t)(parm >> 24); pb[27] = (uint8_t)(parm >> 16);
+	pb[28] = (uint8_t)(parm >> 8); pb[29] = (uint8_t)parm;
+	if (M.trace)
+		tos_log("USERDEF object %d: calling $%06X", u->obj, code);
+	machine_call(code, pb, (int)sizeof(pb));
+}
+
 int16_t objc_draw(uint32_t t, int start, int depth, struct grect clip)
 {
 	int ax, ay;
 	objc_offset(t, start, &ax, &ay);
 	struct drawreq d = {t, start, depth, ax - ow(OB_X(t, start)), ay - ow(OB_Y(t, start))};
 	struct grect area = {ax - 4, ay - 4, ow(OB_W(t, start)) + 12, ow(OB_H(t, start)) + 12};
+	struct userdefs found, *outer = user_list;
+	found.n = 0;
+	user_list = &found;
 	draw_to_targets(area, &clip, draw_req, &d);
+	user_list = outer;
+	int prev = user_prev_state;
+	user_prev_state = -1;
+	for (int i = 0; i < found.n; i++)
+		draw_userdef(&found.o[i], clip, prev);
 	return 1;
 }
 
@@ -419,9 +469,12 @@ int16_t objc_find(uint32_t t, int start, int depth, int x, int y)
 
 void objc_change(uint32_t t, int obj, struct grect clip, int state, bool redraw)
 {
+	int prev = mem_r16(OB_STATE(t, obj));
 	mem_w16(OB_STATE(t, obj), (uint16_t)state);
-	if (redraw)
+	if (redraw) {
+		user_prev_state = prev;
 		objc_draw(t, obj, 8, clip);
+	}
 }
 
 static void objc_add(uint32_t t, int parent, int child)

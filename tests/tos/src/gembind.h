@@ -18,6 +18,19 @@ typedef struct {
 } OBJECT;
 
 typedef struct {
+	OBJECT *pb_tree;
+	short pb_obj, pb_prevstate, pb_currstate;
+	short pb_x, pb_y, pb_w, pb_h;
+	short pb_xc, pb_yc, pb_wc, pb_hc;
+	long pb_parm;
+} PARMBLK;
+
+typedef struct {
+	short (*ub_code)(PARMBLK *pb);
+	long ub_parm;
+} USERBLK;
+
+typedef struct {
 	char *te_ptext, *te_ptmplt, *te_pvalid;
 	short te_font, te_junk1, te_just, te_color, te_junk2, te_thickness;
 	short te_txtlen, te_tmplen;

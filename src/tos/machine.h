@@ -43,6 +43,7 @@ enum stub {
 	STUB_TRAP_OTHER,    /* TRAP #0, #3-#12, #15: ignored */
 	STUB_PRG_RETURN,    /* program fell off its end with RTS */
 	STUB_CALL_RETURN,   /* end of a 68000 routine called from C */
+	STUB_SUB_RETURN,    /* end of a routine machine_call ran */
 	STUB_CRASH,         /* bus/address/illegal/... errors, one per vector */
 	STUB_COUNT = STUB_CRASH + 10,
 };
@@ -65,7 +66,8 @@ struct machine {
 	uint16_t palette[16];     /* ST/STE colours, $0RGB */
 	bool rez_changed;
 	bool screen_dirty;        /* the program wrote to screen memory */
-	bool in_os;               /* inside a TOS call */
+	bool in_os;
+	bool sub_done;             /* machine_call's routine has returned */               /* inside a TOS call */
 	uint64_t last_os_ms;      /* when the last TOS call ended */
 	uint32_t last_io;         /* last hardware register read, for reports */
 	uint32_t bus_error_addr;  /* where the last bus error was */
@@ -116,6 +118,11 @@ bool caller_was_super(void);
 void machine_idle(void);
 /* Interrupts, as the ST's hardware would raise them. False if the CPU
  * has them masked or one is still being handled. */
+/* Run a routine of the program's now, from inside a TOS call (an AES
+ * USERDEF object's drawing, say), in supervisor mode, with `len` bytes of
+ * `block` copied onto the stack and their address as its one argument.
+ * Gives back D0. */
+int32_t machine_call(uint32_t func, const void *block, int len);
 bool machine_mouse_packet(uint8_t header, int dx, int dy);
 void machine_vbl(void);
 

@@ -11,7 +11,8 @@
  *   DIALOG  open the dialog straight away
  *   ALERT   show the alert straight away
  *   EMBED   check rsrc_gaddr finds a tree built into the program (through
- *           ap_ptree, as programs without a resource file do), and quit
+ *           ap_ptree, as programs without a resource file do), and that a
+ *           USERDEF object in it is drawn by its routine, and quit
  *   FSEL    show the file selector straight away, print what was chosen
  *           and quit
  */
@@ -373,6 +374,31 @@ static void key(short k)
 	redraw_all();
 }
 
+/* The drawing routine of a USERDEF object: the AES calls it with a
+ * PARMBLK, and it draws with the VDI, clipped as the PARMBLK says. */
+static short user_calls, user_seen_obj, user_seen_x, user_seen_w;
+static long user_seen_parm;
+static short user_draw(PARMBLK *pb)
+{
+	user_calls++;
+	user_seen_obj = pb->pb_obj;
+	user_seen_x = pb->pb_x;
+	user_seen_w = pb->pb_w;
+	user_seen_parm = pb->pb_parm;
+	short clip[4] = {pb->pb_xc, pb->pb_yc, pb->pb_xc + pb->pb_wc - 1, pb->pb_yc + pb->pb_hc - 1};
+	vs_clip(vh, 1, clip);
+	short xy[4] = {pb->pb_x, pb->pb_y, pb->pb_x + pb->pb_w - 1, pb->pb_y + pb->pb_h - 1};
+	vsf_interior(vh, 1);
+	vsf_color(vh, 2);
+	vr_recfl(vh, xy);
+	vst_color(vh, 0);
+	vswr_mode(vh, 2);
+	v_gtext(vh, pb->pb_x + 8, pb->pb_y + 26, "Drawn by the program");
+	vswr_mode(vh, 1);
+	vs_clip(vh, 0, clip);
+	return 0;
+}
+
 int main(void)
 {
 	if (appl_init() < 0) {
@@ -386,16 +412,36 @@ int main(void)
 	work_in[10] = 2;
 	v_opnvwk(work_in, &vh, work_out);
 	if (has_word("EMBED")) {
-		static OBJECT tree[1] = {{-1, -1, -1, 0x14, 0x20, 0, 0x1100L, 0, 0, 10, 4}};
+		/* a box holding an object the program draws itself (G_USERDEF) */
+		static USERBLK ub = {user_draw, 0x1234L};
+		static OBJECT tree[2] = {
+			{-1, 1, 1, 0x14, 0x00, 0, 0x1100L, 0, 0, 200, 80},
+			{0, -1, -1, 0x18, 0x20, 0, (long)&ub, 20, 20, 160, 40},
+		};
 		static OBJECT *table[1] = {tree};
 		long got = 0;          /* a long: rsrc_gaddr stores through a long * */
 		global[5] = (short)((long)table >> 16);   /* ap_ptree */
 		global[6] = (short)(long)table;
 		rsrc_gaddr(R_TREE, 0, &got);
-		Cconws(got == (long)tree ? "EMBED OK\r\n" : "EMBED FAILED\r\n");
+		short ok = got == (long)tree;
+		Cconws(ok ? "EMBED OK\r\n" : "EMBED FAILED\r\n");
+
+		short wx, wy, ww, wh, x, y, w, h;
+		wind_get(0, WF_WORKXYWH, &wx, &wy, &ww, &wh);
+		short win = wind_create(0x0B, wx, wy, ww, wh);
+		wind_open(win, wx + 40, wy + 40, 320, 160);
+		wind_get(win, WF_WORKXYWH, &x, &y, &w, &h);
+		tree[0].ob_x = x;
+		tree[0].ob_y = y;
+		objc_draw(tree, 0, 8, x, y, w, h);
+		short user_ok = user_calls > 0 && user_seen_obj == 1 && user_seen_parm == 0x1234L &&
+			user_seen_x == x + 20 && user_seen_w == 160;
+		Cconws(user_ok ? "USERDEF OK\r\n" : "USERDEF FAILED\r\n");
+		wind_close(win);
+		wind_delete(win);
 		v_clsvwk(vh);
 		appl_exit();
-		return got == (long)tree ? 0 : 1;
+		return ok && user_ok ? 0 : 1;
 	}
 	if (!rsrc_load("GEMTEST.RSC")) {
 		form_alert(1, "[3][Cannot find GEMTEST.RSC.][ Quit ]");

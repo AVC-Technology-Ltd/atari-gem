@@ -296,11 +296,11 @@ calls (TRAP #2) are answered by an AES and a VDI written in C:
 | appl | init, exit, find, read, write |
 | evnt | keybd, button, mouse, mesag, timer, multi, dclick |
 | menu | bar, icheck, ienable, tnormal, text, register |
-| objc | add, delete, draw, find, offset, order, edit, change |
+| objc | add, delete, draw, find, offset, order, edit, change; USERDEF objects are drawn by the program's own routine |
 | form | do, dial, alert, error, center |
 | graf | handle, mouse, mkstate, dragbox, rubberbox, slidebox, watchbox |
 | wind | create, open, close, delete, get, set, find, update, calc, new |
-| rsrc | load, free, gaddr, saddr, obfix |
+| rsrc | load, free, gaddr, saddr, obfix; resources built into a program (through `ap_ptree`) work too |
 | fsel | input, exinput, with a selector of its own (see [The file selector](#the-file-selector)) |
 | scrp, shel | read and write the clipboard path; shel_read gives the program's own name |
 | VDI output | lines (widths, dashes), markers, fill area, bars, circles, ellipses, arcs, pies, rounded boxes, text with alignment and effects, justified text |
