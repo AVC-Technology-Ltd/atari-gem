@@ -28,7 +28,7 @@ On **Ubuntu 24.04**:
 sudo apt update
 sudo apt install git build-essential meson ninja-build pkg-config \
     libwlroots-dev libwayland-dev wayland-protocols libxkbcommon-dev \
-    libcairo2-dev libpango1.0-dev libpixman-1-dev libdrm-dev foot
+    libcairo2-dev libpango1.0-dev libpixman-1-dev libdrm-dev libpulse-dev foot
 ```
 
 On **Debian 13** (the same base as Raspberry Pi OS), replace
@@ -165,7 +165,7 @@ For a Pi 4 or Pi 5 running **Raspberry Pi OS (64-bit)** based on Debian 13
 sudo apt update
 sudo apt install git build-essential meson ninja-build pkg-config \
     libwlroots-0.18-dev libwayland-dev wayland-protocols libxkbcommon-dev \
-    libcairo2-dev libpango1.0-dev libpixman-1-dev libdrm-dev foot
+    libcairo2-dev libpango1.0-dev libpixman-1-dev libdrm-dev libpulse-dev foot
 git clone https://github.com/AVC-Technology-Ltd/atari-gem.git
 cd atari-gem
 meson setup build

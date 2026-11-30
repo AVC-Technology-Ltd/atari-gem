@@ -68,7 +68,10 @@ void linea_call(uint16_t op)
 		m68k_set_reg(M68K_REG_A1, LINEA_FONTS);
 		m68k_set_reg(M68K_REG_A2, LINEA_FUNCS);
 		break;
-	case 0x9: case 0xA: /* show / hide mouse: nothing to do in a terminal */
+	case 0x9: case 0xA: /* show / hide mouse */
+#ifdef HAVE_GEM
+		gem_mouse_hide((op & 0x0F) == 0xA, false);
+#endif
 		break;
 	default: {
 		static uint16_t warned;

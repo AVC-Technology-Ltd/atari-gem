@@ -1639,7 +1639,8 @@ static void vdi_do(int op, int sub, int handle, int nptsin, int nintin)
 		nout(0, 0);
 		break;
 	case 121: raster_copy(0, II(0), II(1), II(2)); break; /* vrt_cpyfm */
-	case 122: case 123: break;                         /* show/hide mouse */
+	case 122: gem_mouse_hide(false, nintin > 0 && II(0) == 0); break; /* v_show_c */
+	case 123: gem_mouse_hide(true, false); break;      /* v_hide_c */
 	case 124:                                          /* vq_mouse */
 		IO(0, mouse_buttons); PO(0, mouse_x); PO(1, mouse_y);
 		nout(1, 1);

@@ -114,6 +114,13 @@ bool gem_stuck_alert(const char *name, unsigned secs);   /* true: Wait */
 void gem_crash_alert(const char *name, int bombs, const char *what, uint32_t pc);
 const char *gemrun_program_name(void);
 
+/* psg.c: the YM2149 sound chip, played through PulseAudio. */
+void psg_select(int reg);
+void psg_write(int value);
+int psg_read(void);
+uint32_t psg_dosound(uint32_t addr);
+int psg_giaccess(int data, int reg);
+
 /* main.c: floppy images behind drives, for direct sector access. Errors
  * are BIOS ones (EDRVNR, -8 sector not found, -13 write protected). */
 int32_t disk_rw(int drive, bool write, uint32_t buf, uint32_t sector, uint32_t count);

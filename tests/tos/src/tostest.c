@@ -111,6 +111,14 @@ __asm__(
 	"	subq.l #1,%d0\n"
 	"	rts\n");
 
+/* Supervisor mode: write the sound chip's register 1 and read it back. */
+static long psg_direct(void)
+{
+	*(volatile unsigned char *)0xFF8800 = 1;
+	*(volatile unsigned char *)0xFF8802 = 0xFA;   /* only 4 bits stick */
+	return *(volatile unsigned char *)0xFF8800;
+}
+
 static int child(void)
 {
 	puts_("child: running, returning 42\r\n");
@@ -212,6 +220,16 @@ int main(void)
 	check(Supexec(probe_bus) == 0, "reading memory is not");
 	probe_addr = 0xE00000;
 	check(Supexec(probe_bus) == 0, "reading the ROM is not");
+
+	/* Sound */
+	check((Giaccess(0x55, 0x80) & 0xFF) == 0x55, "Giaccess writes and reads the sound chip");
+	check(Supexec(psg_direct) == 0x0A, "the sound chip answers at $FF8800");
+	static const unsigned char tune[] = {0x00, 0x10, 0x08, 0x00, 0x82, 0x05, 0xFF, 0x00};
+	Dosound(tune);
+	check(Dosound(-1L) != 0, "Dosound plays its list");
+	for (int i = 0; i < 40 && Dosound(-1L) != 0; i++)
+		Vsync();
+	check(Dosound(-1L) == 0, "Dosound finishes its list");
 
 	/* Processes */
 	char tail[8] = {5, 'c', 'h', 'i', 'l', 'd', 0};

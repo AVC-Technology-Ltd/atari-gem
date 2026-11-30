@@ -18,6 +18,11 @@
 	short _a = (short)(a); \
 	__asm__ volatile("move.w %2,-(%%sp)\n\tmove.w %1,-(%%sp)\n\ttrap #" #t \
 		"\n\taddq.l #4,%%sp" : "=r"(_r) : "i"(n), "r"(_a) : CLOB); _r; })
+#define TRAP_WWW(t, n, a, b) ({ register long _r __asm__("d0"); \
+	short _a = (short)(a), _b = (short)(b); \
+	__asm__ volatile("move.w %3,-(%%sp)\n\tmove.w %2,-(%%sp)\n\tmove.w %1,-(%%sp)\n\t" \
+		"trap #" #t "\n\taddq.l #6,%%sp" \
+		: "=r"(_r) : "i"(n), "r"(_a), "r"(_b) : CLOB); _r; })
 #define TRAP_WL(t, n, a) ({ register long _r __asm__("d0"); \
 	long _a = (long)(a); \
 	__asm__ volatile("move.l %2,-(%%sp)\n\tmove.w %1,-(%%sp)\n\ttrap #" #t \
@@ -72,5 +77,8 @@
 #define Frename(o, n)       TRAP_WWLL(1, 0x56, 0, o, n)
 #define Getrez()            TRAP_W(14, 4)
 #define Supexec(f)          TRAP_WL(14, 38, f)
+#define Giaccess(d, r)      TRAP_WWW(14, 28, d, r)
+#define Dosound(p)          TRAP_WL(14, 32, p)
+#define Vsync()             TRAP_W(14, 37)
 
 #endif

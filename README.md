@@ -90,7 +90,7 @@ Raspberry Pi OS Trixie (Debian 13), 64-bit, on a Pi 4 or Pi 5
 ```sh
 sudo apt install build-essential meson ninja-build pkg-config \
     libwlroots-0.18-dev libwayland-dev wayland-protocols libxkbcommon-dev \
-    libcairo2-dev libpango1.0-dev libpixman-1-dev libdrm-dev foot
+    libcairo2-dev libpango1.0-dev libpixman-1-dev libdrm-dev libpulse-dev foot
 meson setup build
 ninja -C build
 meson test -C build
