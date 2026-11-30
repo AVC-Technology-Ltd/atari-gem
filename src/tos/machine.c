@@ -246,9 +246,33 @@ static void trace_low_read(uint32_t a, int len, uint32_t v)
 unsigned int m68k_read_memory_8(unsigned int a) { check_bus(a, 1, false); unsigned v = mem_r8(a); trace_low_read(a, 1, v); return v; }
 unsigned int m68k_read_memory_16(unsigned int a) { check_bus(a, 2, false); unsigned v = mem_r16(a); trace_low_read(a, 2, v); return v; }
 unsigned int m68k_read_memory_32(unsigned int a) { check_bus(a, 4, false); unsigned v = mem_r32(a); trace_low_read(a, 4, v); return v; }
-void m68k_write_memory_8(unsigned int a, unsigned int v) { check_bus(a, 1, true); mem_w8(a, (uint8_t)v); }
-void m68k_write_memory_16(unsigned int a, unsigned int v) { check_bus(a, 2, true); mem_w16(a, (uint16_t)v); }
-void m68k_write_memory_32(unsigned int a, unsigned int v) { check_bus(a, 4, true); mem_w32(a, v); }
+/* GEMRUN_WATCH=addr[,len] (hex) logs every program write that touches
+ * those bytes, with the PC, and the instructions before it when
+ * GEMRUN_HISTORY is set too. */
+static uint32_t watch_lo = 1, watch_hi = 0;
+
+static void watch_setup(void)
+{
+	const char *w = getenv("GEMRUN_WATCH");
+	unsigned a, n = 4;
+	if (w && sscanf(w, "%x,%x", &a, &n) >= 1) {
+		watch_lo = a & 0xFFFFFF;
+		watch_hi = watch_lo + (n ? n : 1);
+	}
+}
+
+static void watch_write(uint32_t a, int len, uint32_t v)
+{
+	a &= 0xFFFFFF;
+	if (a + (uint32_t)len <= watch_lo || a >= watch_hi || M.in_os)
+		return;
+	tos_log("write of $%0*X to $%06X (PC $%06X)", len * 2, v, a,
+		m68k_get_reg(NULL, M68K_REG_PPC));
+}
+
+void m68k_write_memory_8(unsigned int a, unsigned int v) { check_bus(a, 1, true); watch_write(a, 1, v); mem_w8(a, (uint8_t)v); }
+void m68k_write_memory_16(unsigned int a, unsigned int v) { check_bus(a, 2, true); watch_write(a, 2, v); mem_w16(a, (uint16_t)v); }
+void m68k_write_memory_32(unsigned int a, unsigned int v) { check_bus(a, 4, true); watch_write(a, 4, v); mem_w32(a, v); }
 unsigned int m68k_read_disassembler_8(unsigned int a) { return mem_r8(a); }
 unsigned int m68k_read_disassembler_16(unsigned int a) { return mem_r16(a); }
 unsigned int m68k_read_disassembler_32(unsigned int a) { return mem_r32(a); }
@@ -364,6 +388,7 @@ static void build_low_memory(void)
 bool machine_init(uint32_t ram_size, int cpu)
 {
 	history_setup();
+	watch_setup();
 	memset(&M, 0, sizeof(M));
 	if (ram_size < (1u << 20))
 		ram_size = 1u << 20;
