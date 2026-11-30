@@ -56,6 +56,14 @@ static bool loop_on;
 static int loop_reg, loop_inc, loop_end;
 static int tick_left = TICK;
 
+/* STE DMA sound: 8 bit signed samples straight from memory, mono or
+ * stereo, at one of four rates. */
+static uint8_t dma_ctrl, dma_mode;
+static uint32_t dma_start_reg, dma_end_reg;
+static uint32_t dma_start, dma_end;
+static double dma_pos;              /* address being played, fractional */
+static uint16_t mw_data, mw_mask;   /* Microwire (volume and tone) */
+
 static float level[32];
 static bool started;
 
@@ -149,6 +157,37 @@ static void dosound_tick(void)
 	seq_on = false;
 }
 
+/* The DMA sound's next sample, -1 to 1; the lock is held. */
+static double dma_sample(void)
+{
+	if (!(dma_ctrl & 1))
+		return 0;
+	static const double rates[4] = {6258, 12517, 25033, 50066};
+	bool mono = dma_mode & 0x80;
+	uint32_t a = (uint32_t)dma_pos & ~(mono ? 0u : 1u);
+	if (a >= dma_end) {
+		if (!(dma_ctrl & 2)) {
+			dma_ctrl &= ~1;         /* played once: stop */
+			return 0;
+		}
+		dma_start = dma_start_reg;  /* loop, with the latest frame */
+		dma_end = dma_end_reg;
+		dma_pos = dma_start;
+		a = dma_start;
+		if (dma_end <= dma_start)
+			return 0;
+	}
+	double v;
+	if (a + 1 >= M.ram_size)
+		v = 0;
+	else if (mono)
+		v = (int8_t)M.ram[a] / 128.0;
+	else
+		v = ((int8_t)M.ram[a] + (int8_t)M.ram[a + 1]) / 256.0;
+	dma_pos += rates[dma_mode & 3] / RATE * (mono ? 1 : 2);
+	return v;
+}
+
 /* Make n samples; the lock is held. */
 static void generate(int16_t *out, int n)
 {
@@ -195,7 +234,7 @@ static void generate(int16_t *out, int n)
 		}
 		/* The chip only pushes one way; take away the average. */
 		dc += (sum - dc) * 0.0005;
-		double s = (sum - dc) * 40000;
+		double s = (sum - dc) * 40000 + dma_sample() * 20000;
 		out[i] = (int16_t)(s > 32767 ? 32767 : s < -32768 ? -32768 : s);
 	}
 }
@@ -339,6 +378,65 @@ uint32_t psg_dosound(uint32_t addr)
 	}
 	pthread_mutex_unlock(&lock);
 	return now;
+}
+
+/* The DMA sound registers, $FF8900-$FF8925 (byte access). */
+void dma_snd_write(uint32_t a, uint8_t v)
+{
+	pthread_mutex_lock(&lock);
+	switch (a & 0xFF) {
+	case 0x01:
+		if ((v & 1) && !(dma_ctrl & 1)) {
+			dma_start = dma_start_reg;
+			dma_end = dma_end_reg;
+			dma_pos = dma_start;
+			start();
+		}
+		dma_ctrl = v & 3;
+		break;
+	case 0x03: dma_start_reg = (dma_start_reg & 0x00FFFF) | (uint32_t)v << 16; break;
+	case 0x05: dma_start_reg = (dma_start_reg & 0xFF00FF) | (uint32_t)v << 8; break;
+	case 0x07: dma_start_reg = (dma_start_reg & 0xFFFF00) | (v & 0xFE); break;
+	case 0x0F: dma_end_reg = (dma_end_reg & 0x00FFFF) | (uint32_t)v << 16; break;
+	case 0x11: dma_end_reg = (dma_end_reg & 0xFF00FF) | (uint32_t)v << 8; break;
+	case 0x13: dma_end_reg = (dma_end_reg & 0xFFFF00) | (v & 0xFE); break;
+	case 0x21: dma_mode = v & 0x83; break;
+	case 0x22: mw_data = (uint16_t)((mw_data & 0xFF) | v << 8); break;
+	case 0x23: mw_data = (uint16_t)((mw_data & 0xFF00) | v); break;
+	case 0x24: mw_mask = (uint16_t)((mw_mask & 0xFF) | v << 8); break;
+	case 0x25: mw_mask = (uint16_t)((mw_mask & 0xFF00) | v); break;
+	default: break;
+	}
+	pthread_mutex_unlock(&lock);
+}
+
+uint8_t dma_snd_read(uint32_t a)
+{
+	pthread_mutex_lock(&lock);
+	uint32_t pos = (dma_ctrl & 1) ? (uint32_t)dma_pos : dma_start_reg;
+	uint8_t v;
+	switch (a & 0xFF) {
+	case 0x01: v = dma_ctrl; break;
+	case 0x03: v = (uint8_t)(dma_start_reg >> 16); break;
+	case 0x05: v = (uint8_t)(dma_start_reg >> 8); break;
+	case 0x07: v = (uint8_t)dma_start_reg; break;
+	case 0x09: v = (uint8_t)(pos >> 16); break;
+	case 0x0B: v = (uint8_t)(pos >> 8); break;
+	case 0x0D: v = (uint8_t)pos; break;
+	case 0x0F: v = (uint8_t)(dma_end_reg >> 16); break;
+	case 0x11: v = (uint8_t)(dma_end_reg >> 8); break;
+	case 0x13: v = (uint8_t)dma_end_reg; break;
+	case 0x21: v = dma_mode; break;
+	/* The Microwire sends at once here: the mask reads back as written,
+	 * which is what programs wait for. */
+	case 0x22: v = (uint8_t)(mw_data >> 8); break;
+	case 0x23: v = (uint8_t)mw_data; break;
+	case 0x24: v = (uint8_t)(mw_mask >> 8); break;
+	case 0x25: v = (uint8_t)mw_mask; break;
+	default: v = 0; break;
+	}
+	pthread_mutex_unlock(&lock);
+	return v;
 }
 
 /* XBIOS 28: reg bit 7 set writes data, else reads. */
