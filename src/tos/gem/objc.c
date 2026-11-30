@@ -1140,6 +1140,7 @@ static int16_t form_error(int code)
 static uint32_t rsc_base, rsc_size;
 
 static uint32_t rsc_word(int off) { return mem_r16(rsc_base + (uint32_t)off); }
+static int32_t rsrc_gaddr_in(int type, int index, uint32_t b);
 
 void rsrc_obfix(uint32_t t, int o)
 {
@@ -1262,12 +1263,33 @@ int16_t rsrc_load(const char *name, uint32_t global)
 	return 1;
 }
 
+/*
+ * As in GEM's own AES, trees come from the table that ap_ptree (global[5])
+ * points to, and the rest from the resource that ap_pmem (global[7])
+ * points to. Programs with their resource built in (Ultimate Virus Killer
+ * among them) never call rsrc_load: they fill those in themselves.
+ */
 int32_t rsrc_gaddr(int type, int index, uint32_t global)
 {
-	(void)global;
-	if (!rsc_base)
-		return 0;
+	if (type == 0 && global) {                                                 /* R_TREE */
+		uint32_t trees = mem_r32(global + 10);
+		if (trees)
+			return (int32_t)mem_r32(trees + 4u * (uint32_t)index);
+	}
 	uint32_t b = rsc_base;
+	if (!b && global)
+		b = mem_r32(global + 14);
+	if (!b || !mem_ptr(b, 36))
+		return 0;
+	uint32_t saved = rsc_base;
+	rsc_base = b;              /* for rsc_word */
+	int32_t r = rsrc_gaddr_in(type, index, b);
+	rsc_base = saved;
+	return r;
+}
+
+static int32_t rsrc_gaddr_in(int type, int index, uint32_t b)
+{
 	switch (type) {
 	case 0: return (int32_t)mem_r32(b + rsc_word(18) + 4u * (uint32_t)index);   /* R_TREE */
 	case 1: return (int32_t)(b + rsc_word(2) + 24u * (uint32_t)index);          /* R_OBJECT */
@@ -2059,6 +2081,10 @@ void objc_dispatch(int op, uint32_t control, uint32_t global, uint32_t int_in,
 		break;
 	}
 	case 111:
+		if (rsc_base && global && mem_r32(global + 14) == rsc_base) {
+			mem_w32(global + 10, 0);    /* ap_ptree and ap_pmem pointed into it */
+			mem_w32(global + 14, 0);
+		}
 		if (rsc_base)
 			mem_free_block(rsc_base);
 		rsc_base = 0;
@@ -2070,7 +2096,9 @@ void objc_dispatch(int op, uint32_t control, uint32_t global, uint32_t int_in,
 		break;
 	}
 	case 113:                                         /* rsrc_saddr */
-		if (rsc_base && II(0) == 0)
+		if (II(0) == 0 && global && mem_r32(global + 10))
+			mem_w32(mem_r32(global + 10) + 4u * (uint32_t)II(1), AI(0));
+		else if (rsc_base && II(0) == 0)
 			mem_w32(rsc_base + rsc_word(18) + 4u * (uint32_t)II(1), AI(0));
 		else if (rsc_base && II(0) == 15)
 			mem_w32(rsc_base + rsc_word(10) + 4u * (uint32_t)II(1), AI(0));

@@ -42,6 +42,14 @@ if [ $code -ne 0 ] || ! printf '%s' "$out" | grep -q "GEM TEST OK"; then
 fi
 echo "ok   GEM window, menus and drawing on the desktop"
 
+out=$(timeout 30 "$GEMRUN" "$WORK/GEMTEST.PRG" EMBED 2>&1); code=$?
+if [ $code -ne 0 ] || ! printf '%s' "$out" | grep -q "EMBED OK"; then
+	echo "FAIL resource built into a program: exit code $code"
+	echo "$out"
+	exit 1
+fi
+echo "ok   rsrc_gaddr finds trees built into a program"
+
 cp "$HERE/FONTS.PRG" "$WORK/"
 out=$(timeout 30 "$GEMRUN" "$WORK/FONTS.PRG" AUTO 2>&1); code=$?
 if [ $code -ne 0 ] || ! printf '%s' "$out" | grep -q "FONTS OK"; then

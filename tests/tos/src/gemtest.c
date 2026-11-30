@@ -10,6 +10,8 @@
  *   AUTO    draw, then quit after a moment, printing GEM TEST OK
  *   DIALOG  open the dialog straight away
  *   ALERT   show the alert straight away
+ *   EMBED   check rsrc_gaddr finds a tree built into the program (through
+ *           ap_ptree, as programs without a resource file do), and quit
  *   FSEL    show the file selector straight away, print what was chosen
  *           and quit
  */
@@ -383,6 +385,18 @@ int main(void)
 		work_in[i] = 1;
 	work_in[10] = 2;
 	v_opnvwk(work_in, &vh, work_out);
+	if (has_word("EMBED")) {
+		static OBJECT tree[1] = {{-1, -1, -1, 0x14, 0x20, 0, 0x1100L, 0, 0, 10, 4}};
+		static OBJECT *table[1] = {tree};
+		long got = 0;          /* a long: rsrc_gaddr stores through a long * */
+		global[5] = (short)((long)table >> 16);   /* ap_ptree */
+		global[6] = (short)(long)table;
+		rsrc_gaddr(R_TREE, 0, &got);
+		Cconws(got == (long)tree ? "EMBED OK\r\n" : "EMBED FAILED\r\n");
+		v_clsvwk(vh);
+		appl_exit();
+		return got == (long)tree ? 0 : 1;
+	}
 	if (!rsrc_load("GEMTEST.RSC")) {
 		form_alert(1, "[3][Cannot find GEMTEST.RSC.][ Quit ]");
 		appl_exit();
