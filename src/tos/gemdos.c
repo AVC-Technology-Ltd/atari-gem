@@ -296,6 +296,15 @@ static int32_t fopen_call(uint32_t name, int mode, bool create)
 	return h;
 }
 
+/* A transfer cut short at the end of RAM, rather than refused. */
+static uint32_t clamp_to_ram(uint32_t buf, uint32_t count)
+{
+	buf &= 0xFFFFFF;
+	if (buf >= M.ram_size)
+		return count;          /* mem_ptr decides */
+	return count > M.ram_size - buf ? M.ram_size - buf : count;
+}
+
 static int32_t fread_call(int16_t h, uint32_t count, uint32_t buf)
 {
 	struct handle *hd = get_handle(h);
@@ -304,6 +313,16 @@ static int32_t fread_call(int16_t h, uint32_t count, uint32_t buf)
 	if (hd->kind == H_CON && hd->fd == 0)
 		return read_console(buf, count);
 	if (hd->kind != H_FILE)
+		return 0;
+	/* Programs ask for more than there is to read the whole file in one
+	 * go (Fread(h, $FFFFFF, buf)): TOS reads what is left. So read no
+	 * more than is left, nor past the end of memory. */
+	struct stat st;
+	off_t at = lseek(hd->fd, 0, SEEK_CUR);
+	if (fstat(hd->fd, &st) == 0 && S_ISREG(st.st_mode) && at >= 0)
+		count = st.st_size - at < (off_t)count ? (uint32_t)(st.st_size > at ? st.st_size - at : 0) : count;
+	count = clamp_to_ram(buf, count);
+	if (!count)
 		return 0;
 	uint8_t *p = mem_ptr(buf, count);
 	if (!p)
@@ -317,6 +336,9 @@ static int32_t fwrite_call(int16_t h, uint32_t count, uint32_t buf)
 	struct handle *hd = get_handle(h);
 	if (!hd)
 		return EIHNDL;
+	count = clamp_to_ram(buf, count);
+	if (!count)
+		return 0;
 	uint8_t *p = mem_ptr(buf, count);
 	if (!p)
 		return E_RANGE;
