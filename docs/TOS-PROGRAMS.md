@@ -111,7 +111,7 @@ listings only show names that fit 8.3, in capitals, as an ST would see them.
 ### Floppy disk images
 
 Atari software is mostly kept as floppy disk images. gemrun, GEM Desktop
-and the `gemdisk` tool read three kinds, and write changes back in the same
+and the `gemdisk` tool read four kinds, and write changes back in the same
 kind:
 
 | Kind | What it is |
@@ -119,10 +119,16 @@ kind:
 | `.ST` | Every sector, in order (raw) |
 | `.MSA` | Magic Shadow Archiver: track by track, run-length packed |
 | `.DIM` | FastCopy Pro: a 32-byte header, then every sector |
+| `.STX` | Pasti: each track as the drive saw it, with sector timing |
 
-`.STX` (Pasti) images of copy-protected disks are not supported: they hold
-the disk's low-level timing, which only a full-machine emulator like Hatari
-can use.
+`.STX` images open like the others and their files can be run, but the
+copy protection on them is not emulated: the sectors are read as plain
+data, so a protected game that checks its disk will not get past that
+check (that needs a full-machine emulator like Hatari). Changes are written
+back into the `.STX` in place, keeping its timing data, as long as every
+sector on the disk is a plain one; a disk with protection sectors (missing,
+duplicated or with deliberate errors) is read-only, and saying so is all
+GEM Desktop and gemrun do when its files change.
 
 * **In gemrun**, `-a IMAGE` (or `-d X=IMAGE`) makes the disk a drive.
   Given an image instead of a program, gemrun runs the program on it, as
@@ -141,7 +147,7 @@ can use.
   gemdisk list GAMES.MSA            # what is on it
   gemdisk extract GAMES.MSA games/  # copy its files out
   gemdisk store GAMES.MSA games/    # replace its files with a folder's
-  gemdisk new BLANK.ST              # a blank 720 KB disk (.st, .msa, .dim)
+  gemdisk new BLANK.ST              # a blank 720 KB disk (.st, .msa, .dim, .stx)
   ```
 
 How it works: the image is read into memory as plain sectors, and its FAT12

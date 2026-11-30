@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: MIT
  *
  * Atari ST floppy disk images: .ST (raw sectors), .MSA (Magic Shadow
- * Archiver) and .DIM (FastCopy). Images are read into memory as plain
+ * Archiver), .DIM (FastCopy) and .STX (Pasti). Images are read into memory as plain
  * sectors, their FAT12 file system is copied out to a host folder, and a
  * folder can be written back into the image, which is then saved in its
  * own format. Nothing here touches Wayland or the 68000, so the desktop,
@@ -20,6 +20,7 @@ enum floppy_format {
 	FLOPPY_ST,
 	FLOPPY_MSA,
 	FLOPPY_DIM,
+	FLOPPY_STX,
 };
 
 struct floppy {
@@ -28,17 +29,26 @@ struct floppy {
 	size_t size;
 	int sides, tracks, spt; /* geometry */
 	uint8_t dim_header[32]; /* kept so a .DIM saves as it came */
+	/* .STX: the file as it came, and where each sector's data sits in it,
+	 * so a save puts the new sectors back in place (0: not on the disk) */
+	uint8_t *raw;
+	size_t raw_len;
+	uint32_t *sector_at;
+	/* the disk cannot be saved: an .STX whose sectors are not all plain
+	 * (copy protection), so writing would lose what makes it work */
+	bool read_only;
 	/* the FAT12 layout, from the boot sector */
 	int bps, spc, reserved, nfats, root_entries, spf, total;
 };
 
-/* Is this name one of the image types we read? (.st, .msa, .dim) */
+/* Is this name one of the image types we read? (.st, .msa, .dim, .stx) */
 bool floppy_is_image_name(const char *name);
 
 /* Load an image. On failure returns false and puts a reason in err. */
 bool floppy_load(const char *path, struct floppy *f, char *err, size_t errlen);
 
-/* Save an image in its own format (MSA is compressed again). */
+/* Save an image in its own format (MSA is compressed again; STX has its
+ * sectors replaced in place). Fails for a read_only image. */
 bool floppy_save(const struct floppy *f, const char *path, char *err, size_t errlen);
 
 void floppy_free(struct floppy *f);

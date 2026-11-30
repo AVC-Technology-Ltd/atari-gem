@@ -2,7 +2,7 @@
  * Copyright (c) 2026 AVC Technology Ltd
  * SPDX-License-Identifier: MIT
  *
- * Atari ST floppy images (.ST, .MSA, .DIM) and their FAT12 file system.
+ * Atari ST floppy images (.ST, .MSA, .DIM, .STX) and their FAT12 file system.
  * See floppy.h.
  */
 #define _GNU_SOURCE
@@ -55,14 +55,18 @@ bool floppy_is_image_name(const char *name)
 {
 	const char *dot = strrchr(name, '.');
 	return dot && (strcasecmp(dot, ".st") == 0 || strcasecmp(dot, ".msa") == 0 ||
-		strcasecmp(dot, ".dim") == 0);
+		strcasecmp(dot, ".dim") == 0 || strcasecmp(dot, ".stx") == 0);
 }
 
 void floppy_free(struct floppy *f)
 {
 	free(f->data);
+	free(f->raw);
+	free(f->sector_at);
 	f->data = NULL;
-	f->size = 0;
+	f->raw = NULL;
+	f->sector_at = NULL;
+	f->size = f->raw_len = 0;
 }
 
 /* ---- FAT12 layout -------------------------------------------------------- */
@@ -270,6 +274,176 @@ static bool load_msa(struct floppy *f, const uint8_t *in, size_t len, char *err,
 	return true;
 }
 
+/* Pasti (.STX): a 16-byte file header ("RSY\0"), then one record per track.
+ * A track record has a 16-byte header; plain tracks follow it with their
+ * 512-byte sectors numbered 1 up, others with 16-byte sector descriptors,
+ * a fuzzy-bit mask and the track's data, which the descriptors point into.
+ * Timing, fuzzy bits and the raw track are only for copy protection, so we
+ * take each sector's data and keep the rest of the file as it is. */
+#define STX_TRACK_SECTORS 0x01   /* sector descriptors present */
+#define STX_SECTOR_BAD    0x3C   /* lost data, CRC error, not found, deleted */
+#define STX_SECTOR_FUZZY  0x80
+
+struct stx_sector { int track, side, num; size_t at; bool bad; };
+
+static bool load_stx(struct floppy *f, uint8_t *in, size_t len, char *err, size_t errlen)
+{
+	if (len < 16) {
+		fail(err, errlen, "the STX header is damaged");
+		return false;
+	}
+	int ntracks = in[10];
+	size_t cap = 0, n = 0;
+	struct stx_sector *secs = NULL;
+	int max_track = -1, max_side = 0, spt0 = 0;
+	size_t pos = 16;
+	bool ok = true;
+	for (int t = 0; ok && t < ntracks; t++) {
+		if (pos + 16 > len) {
+			fail(err, errlen, "the STX image ends early (track record %d)", t);
+			ok = false;
+			break;
+		}
+		const uint8_t *h = in + pos;
+		uint32_t size = le32(h);
+		uint32_t fuzzy = le32(h + 4);
+		int count = (int)le16(h + 8), flags = (int)le16(h + 10);
+		int track = h[14] & 0x7F, side = h[14] >> 7;
+		if (size < 16 || size > len - pos) {
+			fail(err, errlen, "the STX image is damaged (track record %d)", t);
+			ok = false;
+			break;
+		}
+		if (track > 85) {          /* past any real drive: ignore it */
+			pos += size;
+			continue;
+		}
+		if (track > max_track)
+			max_track = track;
+		if (side > max_side)
+			max_side = side;
+		for (int i = 0; i < count; i++) {
+			struct stx_sector s = {track, side, 0, 0, false};
+			int bytes;
+			if (!(flags & STX_TRACK_SECTORS)) {
+				s.num = i + 1;
+				s.at = pos + 16 + (size_t)i * SECTOR;
+				bytes = SECTOR;
+			} else {
+				size_t d = pos + 16 + (size_t)i * 16;
+				size_t data = pos + 16 + (size_t)count * 16 + fuzzy;
+				if (d + 16 > pos + size)
+					break;
+				const uint8_t *sd = in + d;
+				s.num = sd[10];
+				bytes = 128 << (sd[11] & 3);
+				s.at = data + le32(sd);
+				s.bad = (sd[14] & (STX_SECTOR_BAD | STX_SECTOR_FUZZY)) != 0;
+				if (sd[14] & 0x10)    /* record not found: no data at all */
+					continue;
+			}
+			if (bytes != SECTOR || s.num < 1 || s.num > 22 ||
+					s.at > pos + size || pos + size - s.at < SECTOR)
+				continue;
+			if (track == 0 && side == 0 && s.num > spt0)
+				spt0 = s.num;
+			if (n == cap) {
+				cap = cap ? cap * 2 : 2048;
+				struct stx_sector *ns = realloc(secs, cap * sizeof(*secs));
+				if (!ns) {
+					fail(err, errlen, "out of memory");
+					ok = false;
+					break;
+				}
+				secs = ns;
+			}
+			secs[n++] = s;
+		}
+		pos += size;
+	}
+	if (ok && (max_track < 0 || spt0 == 0)) {
+		fail(err, errlen, "the STX image has no readable sectors");
+		ok = false;
+	}
+	if (!ok) {
+		free(secs);
+		return false;
+	}
+
+	/* the boot sector says how the disk is laid out; trust it when sane */
+	const uint8_t *boot = NULL;
+	for (size_t i = 0; i < n; i++)
+		if (secs[i].track == 0 && secs[i].side == 0 && secs[i].num == 1) {
+			boot = in + secs[i].at;
+			break;
+		}
+	int spt = boot ? (int)le16(boot + 24) : 0, sides = boot ? (int)le16(boot + 26) : 0;
+	f->spt = spt >= 8 && spt <= 22 ? spt : spt0;
+	f->sides = sides == 1 || sides == 2 ? sides : max_side + 1;
+	f->tracks = max_track + 1;
+	size_t nsec = (size_t)f->tracks * (size_t)f->sides * (size_t)f->spt;
+	f->size = nsec * SECTOR;
+	f->data = calloc(1, f->size);
+	f->sector_at = calloc(nsec, sizeof(*f->sector_at));
+	bool *bad = calloc(nsec, sizeof(bool));
+	if (!f->data || !f->sector_at || !bad) {
+		free(secs);
+		free(bad);
+		fail(err, errlen, "out of memory");
+		return false;
+	}
+	for (size_t i = 0; i < n; i++) {
+		const struct stx_sector *s = &secs[i];
+		if (s->side >= f->sides || s->num > f->spt)
+			continue;
+		size_t idx = ((size_t)s->track * (size_t)f->sides + (size_t)s->side) *
+			(size_t)f->spt + (size_t)s->num - 1;
+		if (f->sector_at[idx]) {
+			bad[idx] = true;    /* the same sector twice: protection */
+			continue;
+		}
+		memcpy(f->data + idx * SECTOR, in + s->at, SECTOR);
+		f->sector_at[idx] = (uint32_t)s->at;   /* < 64 MB, see read_file */
+		bad[idx] = s->bad;
+	}
+	free(secs);
+	/* only a disk whose every sector is plain can be written back; the rest
+	 * still open, read-only */
+	for (size_t i = 0; i < nsec; i++)
+		if (!f->sector_at[i] || bad[i])
+			f->read_only = true;
+	free(bad);
+	f->raw = in;
+	f->raw_len = len;
+	return true;
+}
+
+/* A fresh .STX of plain tracks: each record is its header then the sectors. */
+static bool save_stx_plain(const struct floppy *f, FILE *fp)
+{
+	uint8_t hdr[16] = {'R', 'S', 'Y', 0};
+	put_le16(hdr + 4, 3);            /* version */
+	put_le16(hdr + 6, 1);            /* tool */
+	hdr[10] = (uint8_t)(f->tracks * f->sides);
+	hdr[11] = 2;                     /* revision */
+	if (fwrite(hdr, 1, 16, fp) != 16)
+		return false;
+	size_t track = (size_t)f->spt * SECTOR;
+	for (int t = 0; t < f->tracks; t++) {
+		for (int s = 0; s < f->sides; s++) {
+			uint8_t th[16] = {0};
+			put_le32(th, (uint32_t)(16 + track));
+			put_le16(th + 8, (unsigned)f->spt);
+			put_le16(th + 12, 6250);     /* bytes on a DD track */
+			th[14] = (uint8_t)(t | s << 7);
+			const uint8_t *src = f->data + ((size_t)t * (size_t)f->sides + (size_t)s) * track;
+			if (fwrite(th, 1, 16, fp) != 16 || fwrite(src, 1, track, fp) != track)
+				return false;
+		}
+	}
+	return true;
+}
+
 bool floppy_load(const char *path, struct floppy *f, char *err, size_t errlen)
 {
 	memset(f, 0, sizeof(*f));
@@ -279,8 +453,10 @@ bool floppy_load(const char *path, struct floppy *f, char *err, size_t errlen)
 		return false;
 	bool ok = false;
 	if (len >= 4 && memcmp(in, "RSY", 4) == 0) {
-		fail(err, errlen, "Pasti .STX images (copy-protected disks) are not "
-			"supported; they need Hatari");
+		f->format = FLOPPY_STX;
+		ok = load_stx(f, in, len, err, errlen);
+		if (ok)
+			in = NULL;      /* kept as f->raw */
 	} else if (len >= 10 && be16(in) == 0x0E0F) {
 		f->format = FLOPPY_MSA;
 		ok = load_msa(f, in, len, err, errlen);
@@ -306,7 +482,7 @@ bool floppy_load(const char *path, struct floppy *f, char *err, size_t errlen)
 	}
 	free(in);
 	if (ok) {
-		if (f->format != FLOPPY_MSA)
+		if (f->format != FLOPPY_MSA && f->format != FLOPPY_STX)
 			guess_geometry(f);
 		ok = parse_bpb(f, err, errlen);
 	}
@@ -340,6 +516,10 @@ static size_t msa_pack(const uint8_t *in, size_t n, uint8_t *out)
 
 bool floppy_save(const struct floppy *f, const char *path, char *err, size_t errlen)
 {
+	if (f->read_only) {
+		fail(err, errlen, "this disk is copy-protected, so it can only be read");
+		return false;
+	}
 	char tmp[PATH_MAX];
 	if (snprintf(tmp, sizeof(tmp), "%s.saving", path) >= (int)sizeof(tmp)) {
 		fail(err, errlen, "the path is too long");
@@ -382,6 +562,17 @@ bool floppy_save(const struct floppy *f, const char *path, char *err, size_t err
 		free(buf);
 		break;
 	}
+	case FLOPPY_STX:
+		if (!f->raw) {
+			ok = save_stx_plain(f, fp);
+			break;
+		}
+		/* the file as it came, with each sector's new data in its place */
+		for (size_t i = 0; i < f->size / SECTOR; i++)
+			if (f->sector_at[i])
+				memcpy(f->raw + f->sector_at[i], f->data + i * SECTOR, SECTOR);
+		ok = fwrite(f->raw, 1, f->raw_len, fp) == f->raw_len;
+		break;
 	}
 	if (fclose(fp) != 0)
 		ok = false;

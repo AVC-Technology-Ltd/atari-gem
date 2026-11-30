@@ -172,7 +172,7 @@ void disk_open(struct server *s, const char *path)
 		return;
 	}
 	struct stat st;
-	k->read_only = access(image, W_OK) != 0 ||
+	k->read_only = k->f.read_only || access(image, W_OK) != 0 ||
 		(stat(image, &st) == 0 && !(st.st_mode & 0222));
 	k->saved_sig = k->seen_sig = floppy_dir_signature(k->dir);
 	note_mtime(k);
@@ -186,8 +186,9 @@ static void disk_write(struct server *s, struct disk *k, uint64_t sig)
 	if (k->read_only) {
 		if (!k->warned) {
 			char text[700];
-			snprintf(text, sizeof(text), "%s is read-only, so changes to its "
-				"files will not be saved.", fs_basename(k->image));
+			snprintf(text, sizeof(text), "%s is %s, so changes to its "
+				"files will not be saved.", fs_basename(k->image),
+				k->f.read_only ? "copy-protected" : "read-only");
 			alert_show(s, '!', "Floppy Disk", text, "OK", ALERT_NONE);
 			k->warned = true;
 		}

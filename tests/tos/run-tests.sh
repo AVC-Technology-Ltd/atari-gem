@@ -64,6 +64,14 @@ if [ -x "$GEMDISK" ]; then
 	out=$(cat "$WORK/back/SAVED.TXT" 2>&1); code=$?
 	expect "file written to the image is kept" 0 $code "$out" "kept on disk"
 
+	# the same on a Pasti .STX disk
+	"$GEMDISK" new "$WORK/TEST.STX" && "$GEMDISK" store "$WORK/TEST.STX" "$WORK/disk"
+	out=$("$GEMRUN" "$WORK/TEST.STX" kept on stx </dev/null 2>&1); code=$?
+	expect "program on an .STX image" 0 $code "$out" "saved"
+	"$GEMDISK" extract "$WORK/TEST.STX" "$WORK/back-stx" >/dev/null
+	out=$(cat "$WORK/back-stx/SAVED.TXT" 2>&1); code=$?
+	expect "file written to the .STX image is kept" 0 $code "$out" "kept on stx"
+
 	cp "$HERE/DEMO.MSA" "$WORK/DEMO.MSA"
 	out=$("$GEMRUN" -a "$WORK/DEMO.MSA" 'A:\HELLO.TOS' </dev/null 2>&1); code=$?
 	expect "sample disk DEMO.MSA" 0 $code "$out" "Hello, Atari world!"
@@ -77,6 +85,10 @@ if [ -x "$GEMDISK" ]; then
 	expect "Floprd and Getbpb on a floppy image" 0 $code "$out" "711 clusters"
 	out=$(echo q | "$GEMRUN" -a "$WORK/RAW.MSA" "$HERE/SCRTEST.PRG" 2>&1); code=$?
 	expect "a sector written with Flopwr is kept" 0 $code "$out" "OEM name GEMDES"
+	"$GEMDISK" new "$WORK/RAW.STX"
+	out=$(echo q | "$GEMRUN" -a "$WORK/RAW.STX" "$HERE/SCRTEST.PRG" W 2>&1)
+	out=$(echo q | "$GEMRUN" -a "$WORK/RAW.STX" "$HERE/SCRTEST.PRG" 2>&1); code=$?
+	expect "a sector written with Flopwr is kept on .STX" 0 $code "$out" "OEM name GEMDES"
 	cp "$HERE/DEMO.MSA" "$WORK/RAW2.MSA"
 	mkdir "$WORK/raw2"
 	"$GEMDISK" extract "$WORK/RAW2.MSA" "$WORK/raw2" >/dev/null

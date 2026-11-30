@@ -31,6 +31,7 @@ static const struct { const char *ext; enum fs_kind kind; } ext_kinds[] = {
 	/* Control Panel modules, opened in the Control Panel */
 	{"cpx", KIND_APP},
 	{"st", KIND_FLOPPY}, {"msa", KIND_FLOPPY}, {"dim", KIND_FLOPPY},
+	{"stx", KIND_FLOPPY},
 	{"png", KIND_IMAGE}, {"jpg", KIND_IMAGE}, {"jpeg", KIND_IMAGE},
 	{"gif", KIND_IMAGE}, {"bmp", KIND_IMAGE}, {"svg", KIND_IMAGE},
 	{"webp", KIND_IMAGE}, {"tif", KIND_IMAGE}, {"tiff", KIND_IMAGE},
