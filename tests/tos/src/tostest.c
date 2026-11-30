@@ -131,6 +131,30 @@ __asm__(
 	"	move.b 0x8800.w,%d0\n"
 	"	rts\n");
 
+/* Supervisor mode: the STE's DMA sound registers. */
+long dma_from, dma_to;
+static long dma_play(void)
+{
+	volatile unsigned char *r = (volatile unsigned char *)0xFF8900;
+	r[0x03] = (unsigned char)(dma_from >> 16);
+	r[0x05] = (unsigned char)(dma_from >> 8);
+	r[0x07] = (unsigned char)dma_from;
+	r[0x0F] = (unsigned char)(dma_to >> 16);
+	r[0x11] = (unsigned char)(dma_to >> 8);
+	r[0x13] = (unsigned char)dma_to;
+	r[0x21] = 0x80;                 /* mono, 6258 Hz */
+	r[0x01] = 1;                    /* play once */
+	return r[0x01];
+}
+
+/* Bit 0: still playing; bit 16: the address counter has moved on. */
+static long dma_status(void)
+{
+	volatile unsigned char *r = (volatile unsigned char *)0xFF8900;
+	long at = (long)r[0x09] << 16 | (long)r[0x0B] << 8 | r[0x0D];
+	return (r[0x01] & 1) | (at != dma_from ? 0x10000 : 0);
+}
+
 static int child(void)
 {
 	puts_("child: running, returning 42\r\n");
@@ -243,6 +267,23 @@ int main(void)
 	for (int i = 0; i < 40 && Dosound(-1L) != 0; i++)
 		Vsync();
 	check(Dosound(-1L) == 0, "Dosound finishes its list");
+
+	/* STE DMA sound: play a short frame once, and see it end. */
+	static char frame[1250];        /* a fifth of a second at 6258 Hz */
+	for (int i = 0; i < 1250; i++)
+		frame[i] = (char)((i & 8) ? 60 : -60);
+	dma_from = (long)frame;
+	dma_to = (long)frame + 1250;
+	check(Supexec(dma_play) == 1, "STE DMA sound starts");
+	long st = 0;
+	for (int i = 0; i < 100 && !(st & 0x10000) && (Supexec(dma_status) & 1); i++) {
+		Vsync();
+		st = Supexec(dma_status);
+	}
+	check((st & 0x10001) == 0x10001, "and plays through its frame");
+	for (int i = 0; i < 100 && (Supexec(dma_status) & 1); i++)
+		Vsync();
+	check((Supexec(dma_status) & 1) == 0, "and stops at its end");
 
 	/* Processes */
 	char tail[8] = {5, 'c', 'h', 'i', 'l', 'd', 0};

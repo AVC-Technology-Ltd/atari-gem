@@ -120,6 +120,8 @@ void psg_write(int value);
 int psg_read(void);
 uint32_t psg_dosound(uint32_t addr);
 int psg_giaccess(int data, int reg);
+void dma_snd_write(uint32_t addr, uint8_t value);   /* STE DMA sound */
+uint8_t dma_snd_read(uint32_t addr);
 
 /* main.c: floppy images behind drives, for direct sector access. Errors
  * are BIOS ones (EDRVNR, -8 sector not found, -13 write protected). */

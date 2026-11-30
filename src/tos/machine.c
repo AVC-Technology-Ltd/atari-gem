@@ -92,6 +92,8 @@ static uint8_t io_r8(uint32_t a)
 	case 0xFFFA1F: case 0xFFFA21: case 0xFFFA23: case 0xFFFA25:
 		return (uint8_t)(255 - (us / 4) % 256);   /* MFP timer data */
 	default:
+		if (a >= 0xFF8900 && a < 0xFF8940)
+			return dma_snd_read(a);
 		if (a >= 0xFF8240 && a < 0xFF8260) {
 			uint16_t c = M.palette[(a - 0xFF8240) / 2];
 			return (uint8_t)(a & 1 ? c : c >> 8);
@@ -132,6 +134,10 @@ void mem_w8(uint32_t a, uint8_t v)
 		M.ram[a] = v;
 		if (a - M.phys < 32000)
 			M.screen_dirty = true;
+		return;
+	}
+	if (a >= 0xFF8900 && a < 0xFF8940) {
+		dma_snd_write(a, v);        /* STE DMA sound */
 		return;
 	}
 	if (a >= 0xFF8800 && a < 0xFF8900) {
@@ -392,7 +398,7 @@ static void build_low_memory(void)
 	mem_w32(j, 0x5F4D4348); mem_w32(j + 4, 0); j += 8;           /* _MCH: ST */
 	mem_w32(j, 0x5F465055); mem_w32(j + 4, 0); j += 8;           /* _FPU: none */
 	mem_w32(j, 0x5F56444F); mem_w32(j + 4, 0); j += 8;           /* _VDO: ST */
-	mem_w32(j, 0x5F534E44); mem_w32(j + 4, 1); j += 8;           /* _SND: YM2149 */
+	mem_w32(j, 0x5F534E44); mem_w32(j + 4, 3); j += 8;           /* _SND: YM2149, STE DMA */
 	mem_w32(j, 0x47454D52); mem_w32(j + 4, 0x00000001); j += 8;  /* GEMR: gemrun */
 	mem_w32(j, 0); mem_w32(j + 4, COOKIE_SLOTS);                 /* end, size */
 
