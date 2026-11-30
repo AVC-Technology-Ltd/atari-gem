@@ -579,7 +579,7 @@ void run_command(struct server *s, enum menu_cmd cmd, int arg)
 		break;
 	case CMD_CLOSE_WINDOW:
 		if (w)
-			gwin_close(w);
+			gwin_close(w, "Close Window in the menu");
 		break;
 	case CMD_TRASH:
 		if (folder) {

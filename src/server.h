@@ -387,7 +387,7 @@ void gwin_raise(struct gwin *win);
 void gwin_set_pos(struct gwin *win, int x, int y);
 void gwin_set_size(struct gwin *win, int w, int h);
 void gwin_toggle_maximize(struct gwin *win);
-void gwin_close(struct gwin *win);
+void gwin_close(struct gwin *win, const char *why);
 void gwin_begin_grab(struct gwin *win, enum grab_mode mode, uint32_t edges);
 void gwin_redraw_frame(struct gwin *win);
 void gwin_set_title(struct gwin *win, const char *title);
