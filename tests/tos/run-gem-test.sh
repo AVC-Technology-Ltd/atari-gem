@@ -5,7 +5,7 @@
 # Runs GEMTEST.PRG under gemrun on a headless GEM Desktop: it opens a
 # window, puts up its menus and draws, then quits by itself, and FONTS.PRG,
 # which checks and draws the VDI's fonts. With
-# gem-pointer to type keys, also runs SCRTEST.PRG and COLOUR.PRG in the ST
+# gem-pointer to type keys, also tries the file selector, and runs SCRTEST.PRG and COLOUR.PRG in the ST
 # screen window (gemrun -w), and checks a second copy is refused.
 # usage: run-gem-test.sh path/to/gemdesk path/to/gemrun [path/to/gem-pointer]
 set -u
@@ -75,6 +75,23 @@ wait_exit() {
 	kill "$1" 2>/dev/null
 	return 124
 }
+
+"$GEMRUN" "$WORK/GEMTEST.PRG" FSEL >"$WORK/fsel.log" 2>&1 &
+fsel=$!
+sleep 2
+"$GEMPTR" key right >/dev/null 2>&1    # headless, the first key can go missing
+"$GEMPTR" key right >/dev/null 2>&1
+for k in f o n t s . p r g enter; do
+	"$GEMPTR" key $k >/dev/null 2>&1
+	sleep 0.05
+done
+wait_exit $fsel 10; code=$?
+if [ $code -ne 0 ] || ! grep -q 'FSEL C:.\*\.PRG FONTS\.PRG OK' "$WORK/fsel.log"; then
+	echo "FAIL file selector: exit code $code"
+	cat "$WORK/fsel.log"
+	exit 1
+fi
+echo "ok   the file selector, typed into"
 
 cp "$HERE/DEMO.MSA" "$WORK/"
 "$GEMRUN" -w -a "$WORK/DEMO.MSA" "$HERE/SCRTEST.PRG" >"$WORK/scr.log" 2>&1 &

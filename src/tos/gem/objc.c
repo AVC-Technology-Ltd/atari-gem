@@ -21,6 +21,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <time.h>
 
 #include "m68k.h"
 
@@ -1289,24 +1290,65 @@ int32_t rsrc_gaddr(int type, int index, uint32_t global)
 
 /* ---- file selector ---- */
 
-#define FS_ROWS 12
+/*
+ * fsel_input and fsel_exinput. A larger selector than TOS's, in the
+ * desktop's style: the drives down the left (each with the name of the
+ * folder or disk behind it), the folder's files with sizes and dates, a
+ * scroll bar that drags and follows the wheel, the folder and its pattern
+ * as a field to edit, and the keyboard for everything.
+ */
+#define FS_ROWS 15
+#define FS_MAX 1024
+#define FS_ROW_H 20
+
+struct fs_item {
+	char name[16];
+	bool dir, prog;
+	uint32_t size;
+	time_t mtime;
+};
+
+enum { FS_FIELD_FILE, FS_FIELD_PATH };
+
 struct fsel {
 	char dir[PATH_MAX];      /* Atari folder, ending in a backslash */
 	char pattern[32];
 	char file[64];
+	char path_edit[PATH_MAX];
+	int focus;               /* which field takes typing */
 	char title[64];
-	char names[512][16];
-	bool isdir[512];
+	struct fs_item *items;
 	int n, top, sel;
-	struct grect r, list, ok, cancel, up, field;
-	int pressed;
+	int drives[MAX_DRIVES], ndrives;
+	char drive_name[MAX_DRIVES][24];
+	struct grect r, list, bar, ok, cancel, up, field, pathf, drv;
+	int pressed;             /* 0 OK, 1 Cancel, 2 parent */
 };
+
+static char fs_last_dir[PATH_MAX];  /* where the last selector was */
+
+static bool fs_is_prog(const char *name)
+{
+	const char *dot = strrchr(name, '.');
+	return dot && (strcasecmp(dot, ".PRG") == 0 || strcasecmp(dot, ".APP") == 0 ||
+		strcasecmp(dot, ".TOS") == 0 || strcasecmp(dot, ".TTP") == 0 ||
+		strcasecmp(dot, ".GTP") == 0 || strcasecmp(dot, ".ACC") == 0);
+}
+
+static int fs_cmp(const void *a, const void *b)
+{
+	const struct fs_item *x = a, *y = b;
+	if (x->dir != y->dir)
+		return x->dir ? -1 : 1;
+	return strcmp(x->name, y->name);
+}
 
 static void fs_scan(struct fsel *fs)
 {
 	fs->n = 0;
 	fs->top = 0;
 	fs->sel = -1;
+	snprintf(fs->path_edit, sizeof(fs->path_edit), "%s%s", fs->dir, fs->pattern);
 	char host[PATH_MAX];
 	if (path_to_host(fs->dir, host, sizeof(host), true) != 0)
 		return;
@@ -1314,7 +1356,7 @@ static void fs_scan(struct fsel *fs)
 	if (!d)
 		return;
 	struct dirent *de;
-	while ((de = readdir(d)) && fs->n < 512) {
+	while ((de = readdir(d)) && fs->n < FS_MAX) {
 		if (de->d_name[0] == '.' || !tos_fits_83(de->d_name))
 			continue;
 		char p[PATH_MAX + 260];
@@ -1325,34 +1367,170 @@ static void fs_scan(struct fsel *fs)
 		bool dir = S_ISDIR(st.st_mode);
 		if (!dir && !tos_wild_match(fs->pattern, de->d_name))
 			continue;
-		snprintf(fs->names[fs->n], 16, "%s", de->d_name);
-		for (char *c = fs->names[fs->n]; *c; c++)
+		struct fs_item *it = &fs->items[fs->n++];
+		snprintf(it->name, sizeof(it->name), "%s", de->d_name);
+		for (char *c = it->name; *c; c++)
 			*c = (char)toupper((unsigned char)*c);
-		fs->isdir[fs->n++] = dir;
+		it->dir = dir;
+		it->prog = !dir && fs_is_prog(it->name);
+		it->size = st.st_size > 0xFFFFFFFF ? 0xFFFFFFFF : (uint32_t)st.st_size;
+		it->mtime = st.st_mtime;
 	}
 	closedir(d);
-	/* Folders first, then by name. */
-	for (int i = 1; i < fs->n; i++)
-		for (int j = i; j > 0; j--) {
-			bool swap = fs->isdir[j] && !fs->isdir[j - 1];
-			if (!swap && fs->isdir[j] == fs->isdir[j - 1] &&
-					strcmp(fs->names[j], fs->names[j - 1]) < 0)
-				swap = true;
-			if (!swap)
-				break;
-			char tmp[16];
-			memcpy(tmp, fs->names[j], 16);
-			memcpy(fs->names[j], fs->names[j - 1], 16);
-			memcpy(fs->names[j - 1], tmp, 16);
-			bool tb = fs->isdir[j];
-			fs->isdir[j] = fs->isdir[j - 1];
-			fs->isdir[j - 1] = tb;
-		}
+	qsort(fs->items, (size_t)fs->n, sizeof(fs->items[0]), fs_cmp);
+	/* the file named in the field, if it is here */
+	for (int i = 0; i < fs->n; i++)
+		if (!fs->items[i].dir && strcmp(fs->items[i].name, fs->file) == 0)
+			fs->sel = i;
+	if (fs->sel >= FS_ROWS)
+		fs->top = fs->sel - FS_ROWS / 2;
+}
+
+static void fs_drives(struct fsel *fs)
+{
+	uint32_t bits = drive_bits();
+	fs->ndrives = 0;
+	for (int d = 0; d < MAX_DRIVES; d++) {
+		if (!(bits & (1u << d)))
+			continue;
+		const char *host = drive_host(d);
+		const char *base = host ? strrchr(host, '/') : NULL;
+		base = base && base[1] ? base + 1 : host ? host : "";
+		snprintf(fs->drive_name[fs->ndrives], sizeof(fs->drive_name[0]), "%.12s", base);
+		fs->drives[fs->ndrives++] = d;
+	}
 }
 
 static void fs_text(cairo_t *cr, int x, int y, const char *s, double c)
 {
 	text_draw(cr, x, y, (const uint8_t *)s, (int)strlen(s), CELL_H, c, c, c * 1.1 > 1 ? 1 : c * 1.1);
+}
+
+/* Small pictures, like the desktop's own, for a folder, a program and a file. */
+static void fs_icon(cairo_t *cr, double x, double y, int kind, bool inverse)
+{
+	double ink = inverse ? 1 : 0.1, paper = inverse ? 0.1 : 1;
+	cairo_save(cr);
+	cairo_set_antialias(cr, CAIRO_ANTIALIAS_DEFAULT);
+	cairo_set_line_width(cr, 1.2);
+	if (kind == 0) {             /* folder */
+		cairo_move_to(cr, x + 1.5, y + 4.5);
+		cairo_line_to(cr, x + 6, y + 4.5);
+		cairo_line_to(cr, x + 7.5, y + 6);
+		cairo_line_to(cr, x + 14.5, y + 6);
+		cairo_line_to(cr, x + 14.5, y + 13.5);
+		cairo_line_to(cr, x + 1.5, y + 13.5);
+		cairo_close_path(cr);
+		cairo_set_source_rgb(cr, paper, paper, paper);
+		cairo_fill_preserve(cr);
+		cairo_set_source_rgb(cr, ink, ink, ink);
+		cairo_stroke(cr);
+		cairo_set_source_rgb(cr, 0.18, 0.55, 0.38);
+		cairo_rectangle(cr, x + 3, y + 7.5, 3, 1.4);
+		cairo_fill(cr);
+	} else if (kind == 1) {      /* program: a window with a bar */
+		cairo_rectangle(cr, x + 1.5, y + 2.5, 13, 11);
+		cairo_set_source_rgb(cr, paper, paper, paper);
+		cairo_fill_preserve(cr);
+		cairo_set_source_rgb(cr, ink, ink, ink);
+		cairo_stroke(cr);
+		cairo_rectangle(cr, x + 1.5, y + 2.5, 13, 2.5);
+		cairo_fill(cr);
+		cairo_set_source_rgb(cr, 0.18, 0.55, 0.38);
+		cairo_rectangle(cr, x + 3.5, y + 7, 4, 4);
+		cairo_fill(cr);
+	} else {                     /* file: a page with a folded corner */
+		cairo_move_to(cr, x + 3.5, y + 1.5);
+		cairo_line_to(cr, x + 9.5, y + 1.5);
+		cairo_line_to(cr, x + 12.5, y + 4.5);
+		cairo_line_to(cr, x + 12.5, y + 14.5);
+		cairo_line_to(cr, x + 3.5, y + 14.5);
+		cairo_close_path(cr);
+		cairo_set_source_rgb(cr, paper, paper, paper);
+		cairo_fill_preserve(cr);
+		cairo_set_source_rgb(cr, ink, ink, ink);
+		cairo_stroke(cr);
+		cairo_move_to(cr, x + 9.5, y + 1.5);
+		cairo_line_to(cr, x + 9.5, y + 4.5);
+		cairo_line_to(cr, x + 12.5, y + 4.5);
+		cairo_stroke(cr);
+	}
+	cairo_restore(cr);
+}
+
+static void fs_size(char *out, size_t n, uint32_t size)
+{
+	if (size < 1024)
+		snprintf(out, n, "%u B", size);
+	else if (size < 10 * 1024 * 1024)
+		snprintf(out, n, "%u KB", (size + 1023) / 1024);
+	else
+		snprintf(out, n, "%u MB", (size + 512 * 1024) / (1024 * 1024));
+}
+
+/* the scroll bar's thumb: top and height */
+static void fs_thumb(const struct fsel *fs, int *ty, int *th)
+{
+	struct grect b = fs->bar;
+	int track = b.h - 4;
+	if (fs->n <= FS_ROWS) {
+		*ty = b.y + 2;
+		*th = track;
+		return;
+	}
+	*th = track * FS_ROWS / fs->n;
+	if (*th < 20)
+		*th = 20;
+	*ty = b.y + 2 + (track - *th) * fs->top / (fs->n - FS_ROWS);
+}
+
+static void fs_field(cairo_t *cr, struct grect f, const char *s, bool focus)
+{
+	cairo_rectangle(cr, f.x, f.y, f.w, f.h);
+	cairo_set_source_rgb(cr, 1, 1, 1);
+	cairo_fill(cr);
+	frame(cr, f.x, f.y, f.w, f.h, focus ? 2 : 1, 1);
+	int room = (f.w - 10) / CELL_W;
+	int n = (int)strlen(s);
+	const char *shown = n > room ? s + n - room : s;   /* keep the end in view */
+	fs_text(cr, f.x + 5, f.y + (f.h - CELL_H) / 2, shown, 0.08);
+	if (focus) {
+		int len = (int)strlen(shown);
+		cairo_rectangle(cr, f.x + 5 + len * CELL_W, f.y + 4, 2, f.h - 8);
+		cairo_set_source_rgb(cr, 0.1, 0.1, 0.12);
+		cairo_fill(cr);
+	}
+}
+
+static void fs_button(cairo_t *cr, struct grect b, const char *label, bool def, bool down)
+{
+	cairo_rectangle(cr, b.x, b.y, b.w, b.h);
+	if (down)
+		cairo_set_source_rgb(cr, 0.1, 0.1, 0.12);
+	else
+		cairo_set_source_rgb(cr, 1, 1, 1);
+	cairo_fill(cr);
+	frame(cr, b.x, b.y, b.w, b.h, def ? -3 : -1, 1);
+	double c = down ? 1 : 0.1;
+	if (label[0] == 1) {         /* an arrow up, for the folder above */
+		double cx = b.x + b.w / 2.0, cy = b.y + b.h / 2.0;
+		cairo_save(cr);
+		cairo_set_antialias(cr, CAIRO_ANTIALIAS_DEFAULT);
+		cairo_set_source_rgb(cr, c, c, c);
+		cairo_move_to(cr, cx, cy - 7);
+		cairo_line_to(cr, cx + 7, cy);
+		cairo_line_to(cr, cx + 2.5, cy);
+		cairo_line_to(cr, cx + 2.5, cy + 7);
+		cairo_line_to(cr, cx - 2.5, cy + 7);
+		cairo_line_to(cr, cx - 2.5, cy);
+		cairo_line_to(cr, cx - 7, cy);
+		cairo_close_path(cr);
+		cairo_fill(cr);
+		cairo_restore(cr);
+		return;
+	}
+	int n = (int)strlen(label);
+	fs_text(cr, b.x + (b.w - n * CELL_W) / 2, b.y + (b.h - CELL_H) / 2, label, down ? 1 : 0.08);
 }
 
 static void draw_fsel(cairo_t *cr, void *data)
@@ -1361,59 +1539,86 @@ static void draw_fsel(cairo_t *cr, void *data)
 	struct grect r = fs->r;
 	cairo_set_source_rgb(cr, 1, 1, 1);
 	cairo_paint(cr);
-	fs_text(cr, r.x + 16, r.y + 10, fs->title, 0.08);
-	char shown[80];
-	snprintf(shown, sizeof(shown), "%.40s%s", fs->dir, fs->pattern);
-	fs_text(cr, r.x + 16, r.y + 34, shown, 0.3);
-	/* list */
+	fs_text(cr, r.x + 16, r.y + 12, fs->title, 0.08);
+
+	/* the folder and pattern, and the way up */
+	fs_button(cr, fs->up, "\x01", false, fs->pressed == 2);
+	fs_field(cr, fs->pathf, fs->path_edit, fs->focus == FS_FIELD_PATH);
+
+	/* drives */
+	struct grect dv = fs->drv;
+	cairo_rectangle(cr, dv.x, dv.y, dv.w, dv.h);
+	cairo_set_source_rgb(cr, 0.95, 0.95, 0.94);
+	cairo_fill(cr);
+	frame(cr, dv.x, dv.y, dv.w, dv.h, 1, 1);
+	for (int i = 0; i < fs->ndrives; i++) {
+		int d = fs->drives[i], y = dv.y + 2 + i * FS_ROW_H;
+		if (y + FS_ROW_H > dv.y + dv.h)
+			break;
+		bool cur = fs->dir[0] == 'A' + d;
+		if (cur) {
+			cairo_rectangle(cr, dv.x + 1, y, dv.w - 2, FS_ROW_H);
+			cairo_set_source_rgb(cr, 0.18, 0.55, 0.38);
+			cairo_fill(cr);
+		}
+		char label[40];
+		snprintf(label, sizeof(label), "%c: %s", 'A' + d, fs->drive_name[i]);
+		label[(dv.w - 12) / CELL_W] = 0;
+		fs_text(cr, dv.x + 6, y + (FS_ROW_H - CELL_H) / 2, label, cur ? 1 : 0.08);
+	}
+
+	/* the files */
 	struct grect l = fs->list;
+	cairo_rectangle(cr, l.x, l.y, l.w, l.h);
+	cairo_set_source_rgb(cr, 1, 1, 1);
+	cairo_fill(cr);
 	frame(cr, l.x, l.y, l.w, l.h, 1, 1);
-	frame(cr, fs->up.x, fs->up.y, fs->up.w, fs->up.h, 1, 1);
-	fs_text(cr, fs->up.x + 4, fs->up.y + 4, "..", 0.08);
+	if (fs->n == 0)
+		fs_text(cr, l.x + 12, l.y + 10, "No files here match.", 0.45);
 	for (int i = 0; i < FS_ROWS && fs->top + i < fs->n; i++) {
 		int k = fs->top + i;
-		int y = l.y + 2 + i * CELL_H;
-		if (k == fs->sel) {
-			cairo_rectangle(cr, l.x + 1, y, l.w - 2, CELL_H);
+		const struct fs_item *it = &fs->items[k];
+		int y = l.y + 2 + i * FS_ROW_H;
+		bool sel = k == fs->sel;
+		if (sel) {
+			cairo_rectangle(cr, l.x + 1, y, l.w - 2, FS_ROW_H);
 			cairo_set_source_rgb(cr, 0.1, 0.1, 0.12);
 			cairo_fill(cr);
 		}
-		char row[24];
-		snprintf(row, sizeof(row), "%s %s", fs->isdir[k] ? "\x07" : " ", fs->names[k]);
-		double c = k == fs->sel ? 1 : 0.08;
-		fs_text(cr, l.x + 6, y, row, c);
+		double c = sel ? 1 : 0.08;
+		fs_icon(cr, l.x + 6, y + 2, it->dir ? 0 : it->prog ? 1 : 2, sel);
+		int ty = y + (FS_ROW_H - CELL_H) / 2;
+		fs_text(cr, l.x + 28, ty, it->name, c);
+		char col[32];
+		if (!it->dir) {
+			fs_size(col, sizeof(col), it->size);
+			fs_text(cr, l.x + 28 + 21 * CELL_W - (int)strlen(col) * CELL_W, ty, col, sel ? 1 : 0.4);
+		}
+		struct tm tm;
+		localtime_r(&it->mtime, &tm);
+		strftime(col, sizeof(col), "%d %b %Y", &tm);
+		fs_text(cr, l.x + l.w - 12 - 11 * CELL_W, ty, col, sel ? 1 : 0.4);
 	}
-	/* scroll hint */
-	if (fs->n > FS_ROWS) {
-		int track = l.h - 4;
-		int th = track * FS_ROWS / fs->n;
-		int ty = l.y + 2 + (track - th) * fs->top / (fs->n - FS_ROWS);
-		cairo_rectangle(cr, l.x + l.w - 6, ty, 4, th);
-		cairo_set_source_rgb(cr, 0.5, 0.5, 0.55);
-		cairo_fill(cr);
-	}
-	/* selection field */
-	fs_text(cr, fs->field.x - 64, fs->field.y + 4, "File:", 0.08);
-	frame(cr, fs->field.x, fs->field.y, fs->field.w, fs->field.h, 1, 1);
-	fs_text(cr, fs->field.x + 4, fs->field.y + 4, fs->file, 0.08);
-	cairo_rectangle(cr, fs->field.x + 4 + (int)strlen(fs->file) * CELL_W, fs->field.y + 5, 1, CELL_H - 2);
-	cairo_set_source_rgb(cr, 0.1, 0.1, 0.12);
+
+	/* scroll bar */
+	struct grect b = fs->bar;
+	cairo_rectangle(cr, b.x, b.y, b.w, b.h);
+	cairo_set_source_rgb(cr, 0.93, 0.93, 0.92);
 	cairo_fill(cr);
-	/* buttons */
-	struct grect *b[2] = {&fs->ok, &fs->cancel};
-	const char *bl[2] = {"OK", "Cancel"};
-	for (int i = 0; i < 2; i++) {
-		bool sel = fs->pressed == i;
-		cairo_rectangle(cr, b[i]->x, b[i]->y, b[i]->w, b[i]->h);
-		if (sel)
-			cairo_set_source_rgb(cr, 0.1, 0.1, 0.12);
-		else
-			cairo_set_source_rgb(cr, 1, 1, 1);
+	frame(cr, b.x, b.y, b.w, b.h, 1, 1);
+	if (fs->n > FS_ROWS) {
+		int ty, th;
+		fs_thumb(fs, &ty, &th);
+		cairo_rectangle(cr, b.x + 3, ty, b.w - 6, th);
+		cairo_set_source_rgb(cr, 0.45, 0.45, 0.5);
 		cairo_fill(cr);
-		frame(cr, b[i]->x, b[i]->y, b[i]->w, b[i]->h, i == 0 ? -3 : -1, 1);
-		int n = (int)strlen(bl[i]);
-		fs_text(cr, b[i]->x + (b[i]->w - n * CELL_W) / 2, b[i]->y + 4, bl[i], sel ? 1 : 0.08);
 	}
+
+	/* the file name, and the buttons */
+	fs_text(cr, fs->field.x - 6 * CELL_W, fs->field.y + (fs->field.h - CELL_H) / 2, "File:", 0.08);
+	fs_field(cr, fs->field, fs->file, fs->focus == FS_FIELD_FILE);
+	fs_button(cr, fs->ok, "OK", true, fs->pressed == 0);
+	fs_button(cr, fs->cancel, "Cancel", false, fs->pressed == 1);
 }
 
 static bool in_r(int x, int y, struct grect r)
@@ -1421,56 +1626,319 @@ static bool in_r(int x, int y, struct grect r)
 	return x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h;
 }
 
+static void fs_go(struct fsel *fs, const char *dir)
+{
+	snprintf(fs->dir, sizeof(fs->dir), "%s", dir);
+	fs_scan(fs);
+}
+
+static void fs_parent(struct fsel *fs)
+{
+	size_t l = strlen(fs->dir);
+	if (l <= 3)
+		return;
+	char d[PATH_MAX];
+	snprintf(d, sizeof(d), "%s", fs->dir);
+	d[l - 1] = 0;
+	char *s = strrchr(d, '\\');
+	if (s)
+		s[1] = 0;
+	fs_go(fs, d);
+}
+
+static void fs_enter(struct fsel *fs, int k)
+{
+	char d[PATH_MAX];
+	snprintf(d, sizeof(d), "%s%s\\", fs->dir, fs->items[k].name);
+	fs_go(fs, d);
+}
+
+/* The folder field, typed in: a folder and a pattern, or just a folder. */
+static void fs_apply_path(struct fsel *fs)
+{
+	char p[PATH_MAX];
+	snprintf(p, sizeof(p), "%s", fs->path_edit);
+	for (char *c = p; *c; c++)
+		*c = (char)toupper((unsigned char)*c);
+	if (p[0] && p[1] != ':') {
+		char t[PATH_MAX];
+		snprintf(t, sizeof(t), "%c:%s%s", fs->dir[0], p[0] == '\\' ? "" : "\\", p);
+		snprintf(p, sizeof(p), "%s", t);
+	}
+	char host[PATH_MAX];
+	size_t l = strlen(p);
+	if (l && p[l - 1] != '\\' && path_to_host(p, host, sizeof(host), true) == 0) {
+		struct stat st;
+		if (stat(host, &st) == 0 && S_ISDIR(st.st_mode))
+			strncat(p, "\\", sizeof(p) - l - 1);   /* a folder, without a pattern */
+	}
+	char *bs = strrchr(p, '\\');
+	if (!bs) {
+		fs_scan(fs);                 /* puts the field back */
+		return;
+	}
+	if (bs[1])
+		snprintf(fs->pattern, sizeof(fs->pattern), "%.31s", bs + 1);
+	bs[1] = 0;
+	if (path_to_host(p, host, sizeof(host), true) == 0)
+		snprintf(fs->dir, sizeof(fs->dir), "%s", p);
+	fs_scan(fs);
+}
+
+static void fs_show(struct fsel *fs, int k)
+{
+	if (k < fs->top)
+		fs->top = k;
+	else if (k >= fs->top + FS_ROWS)
+		fs->top = k - FS_ROWS + 1;
+}
+
+static void fs_scroll(struct fsel *fs, int by)
+{
+	int max = fs->n > FS_ROWS ? fs->n - FS_ROWS : 0;
+	fs->top += by;
+	if (fs->top > max)
+		fs->top = max;
+	if (fs->top < 0)
+		fs->top = 0;
+}
+
+static void fs_pick(struct fsel *fs, int k)
+{
+	fs->sel = k;
+	if (k >= 0 && !fs->items[k].dir)
+		snprintf(fs->file, sizeof(fs->file), "%s", fs->items[k].name);
+	fs_show(fs, k);
+}
+
+/* Press a button: true if the pointer was still on it when let go. */
+static bool fs_press(struct fsel *fs, int which, struct grect b)
+{
+	fs->pressed = which;
+	draw_to_targets(fs->r, NULL, draw_fsel, fs);
+	wl_flush_windows();
+	while (mouse_buttons && M.running)
+		wl_wait(20);
+	while (gem_peek(GEV_BUTTON, NULL, true))
+		;
+	fs->pressed = -1;
+	return in_r(mouse_x, mouse_y, b);
+}
+
+static void fs_drag_thumb(struct fsel *fs, int grab_dy)
+{
+	int track = fs->bar.h - 4, ty, th;
+	fs_thumb(fs, &ty, &th);
+	while (mouse_buttons && M.running) {
+		int y = mouse_y - grab_dy - (fs->bar.y + 2);
+		int room = track - th;
+		int top = room > 0 ? (y * (fs->n - FS_ROWS) + room / 2) / room : 0;
+		int was = fs->top;
+		fs->top = 0;
+		fs_scroll(fs, top);
+		if (fs->top != was) {
+			draw_to_targets(fs->r, NULL, draw_fsel, fs);
+			wl_flush_windows();
+		}
+		wl_wait(20);
+	}
+	while (gem_peek(GEV_BUTTON, NULL, true))
+		;
+}
+
+static int fs_click(struct fsel *fs, const struct gem_ev *e)
+{
+	if (in_r(e->x, e->y, fs->ok))
+		return fs_press(fs, 0, fs->ok) ? 1 : -1;
+	if (in_r(e->x, e->y, fs->cancel))
+		return fs_press(fs, 1, fs->cancel) ? 0 : -1;
+	if (in_r(e->x, e->y, fs->up)) {
+		if (fs_press(fs, 2, fs->up))
+			fs_parent(fs);
+		return -1;
+	}
+	if (in_r(e->x, e->y, fs->pathf)) {
+		fs->focus = FS_FIELD_PATH;
+		return -1;
+	}
+	if (in_r(e->x, e->y, fs->field)) {
+		fs->focus = FS_FIELD_FILE;
+		return -1;
+	}
+	if (in_r(e->x, e->y, fs->drv)) {
+		int i = (e->y - fs->drv.y - 2) / FS_ROW_H;
+		if (i >= 0 && i < fs->ndrives) {
+			char d[PATH_MAX];
+			int drive = fs->drives[i];
+			char cwd[PATH_MAX];
+			dgetpath(cwd, sizeof(cwd), drive + 1);
+			snprintf(d, sizeof(d), "%c:%s\\", 'A' + drive, cwd);
+			fs_go(fs, d);
+		}
+		return -1;
+	}
+	if (in_r(e->x, e->y, fs->bar) && fs->n > FS_ROWS) {
+		int ty, th;
+		fs_thumb(fs, &ty, &th);
+		if (e->y >= ty && e->y < ty + th)
+			fs_drag_thumb(fs, e->y - ty);
+		else
+			fs_scroll(fs, e->y < ty ? -FS_ROWS : FS_ROWS);    /* a page */
+		return -1;
+	}
+	if (in_r(e->x, e->y, fs->list)) {
+		int k = fs->top + (e->y - fs->list.y - 2) / FS_ROW_H;
+		if (k < 0 || k >= fs->n)
+			return -1;
+		fs->focus = FS_FIELD_FILE;
+		if (e->clicks > 1 && fs->items[k].dir)
+			fs_enter(fs, k);
+		else {
+			fs_pick(fs, k);
+			if (e->clicks > 1)
+				return 1;
+		}
+	}
+	return -1;
+}
+
+static int fs_key(struct fsel *fs, const struct gem_ev *e)
+{
+	uint8_t c = (uint8_t)e->key, scan = (uint8_t)(e->key >> 8);
+	char *f = fs->focus == FS_FIELD_PATH ? fs->path_edit : fs->file;
+	size_t size = fs->focus == FS_FIELD_PATH ? sizeof(fs->path_edit) : 13;
+	size_t l = strlen(f);
+	if (c == '\r' || scan == 0x72) {
+		if (fs->focus == FS_FIELD_PATH) {
+			fs_apply_path(fs);
+			fs->focus = FS_FIELD_FILE;
+			return -1;
+		}
+		if (fs->sel >= 0 && fs->items[fs->sel].dir) {
+			fs_enter(fs, fs->sel);
+			return -1;
+		}
+		return 1;
+	}
+	if (c == 27 || scan == 0x61)          /* Escape or Undo */
+		return 0;
+	if (c == '\t') {
+		if (fs->focus == FS_FIELD_PATH)
+			fs_apply_path(fs);
+		fs->focus = fs->focus == FS_FIELD_PATH ? FS_FIELD_FILE : FS_FIELD_PATH;
+		return -1;
+	}
+	switch (scan) {
+	case 0x48:                            /* up */
+		fs_pick(fs, fs->sel > 0 ? fs->sel - 1 : 0);
+		return -1;
+	case 0x50:                            /* down */
+		if (fs->n)
+			fs_pick(fs, fs->sel + 1 < fs->n ? fs->sel + 1 : fs->n - 1);
+		return -1;
+	case 0x47:                            /* Clr Home: top */
+		if (fs->n)
+			fs_pick(fs, 0);
+		return -1;
+	case 0x4B:                            /* left: up a folder, by the list */
+		if (fs->focus == FS_FIELD_FILE && !l)
+			fs_parent(fs);
+		return -1;
+	}
+	if (c == 8) {
+		if (l)
+			f[l - 1] = 0;
+		else if (fs->focus == FS_FIELD_FILE)
+			fs_parent(fs);            /* Backspace in an empty field: up */
+		return -1;
+	}
+	if (c > ' ' && c < 127 && l + 1 < size) {
+		f[l] = (char)toupper(c);
+		f[l + 1] = 0;
+		if (fs->focus == FS_FIELD_FILE) {
+			/* jump to the first name that starts so */
+			for (int i = 0; i < fs->n; i++)
+				if (strncmp(fs->items[i].name, f, l + 1) == 0) {
+					fs->sel = i;
+					fs_show(fs, i);
+					break;
+				}
+		}
+	}
+	return -1;
+}
+
 int16_t fsel_input(uint32_t path_addr, uint32_t file_addr, const char *title)
 {
 	struct fsel *fs = calloc(1, sizeof(*fs));
-	if (!fs)
+	if (!fs || !(fs->items = calloc(FS_MAX, sizeof(fs->items[0])))) {
+		free(fs);
 		return 0;
+	}
 	char path[PATH_MAX];
 	mem_strcpy_from(path, sizeof(path), path_addr);
 	mem_strcpy_from(fs->file, sizeof(fs->file), file_addr);
+	fs->file[12] = 0;
+	for (char *c = fs->file; *c; c++)
+		*c = (char)toupper((unsigned char)*c);
 	snprintf(fs->title, sizeof(fs->title), "%s", title && *title ? title : "Select a file");
 	char *bs = strrchr(path, '\\');
 	if (bs) {
-		snprintf(fs->pattern, sizeof(fs->pattern), "%s", bs[1] ? bs + 1 : "*.*");
+		snprintf(fs->pattern, sizeof(fs->pattern), "%.31s", bs[1] ? bs + 1 : "*.*");
 		bs[1] = 0;
 		snprintf(fs->dir, sizeof(fs->dir), "%s", path);
 	} else {
-		char cwd[PATH_MAX];
-		dgetpath(cwd, sizeof(cwd), 0);
-		snprintf(fs->dir, sizeof(fs->dir), "%c:%s\\", 'A' + drive_default(), cwd);
-		snprintf(fs->pattern, sizeof(fs->pattern), "%s", path[0] ? path : "*.*");
+		snprintf(fs->pattern, sizeof(fs->pattern), "%.31s", path[0] ? path : "*.*");
+		if (fs_last_dir[0])
+			snprintf(fs->dir, sizeof(fs->dir), "%s", fs_last_dir);
+		else {
+			char cwd[PATH_MAX];
+			dgetpath(cwd, sizeof(cwd), 0);
+			snprintf(fs->dir, sizeof(fs->dir), "%c:%s\\", 'A' + drive_default(), cwd);
+		}
 	}
 	if (fs->dir[1] != ':') {
 		char tmp[PATH_MAX];
 		snprintf(tmp, sizeof(tmp), "%c:%s", 'A' + drive_default(), fs->dir);
 		snprintf(fs->dir, sizeof(fs->dir), "%s", tmp);
 	}
+	fs->dir[0] = (char)toupper((unsigned char)fs->dir[0]);
+	fs_drives(fs);
 	fs_scan(fs);
 
-	int w = 360, h = 2 * 16 + 30 + FS_ROWS * CELL_H + 4 + 16 + 24 + 16 + 24 + 20;
+	int w = 640, drv_w = 152;
+	int list_h = FS_ROWS * FS_ROW_H + 4;
+	int h = 44 + 28 + 10 + list_h + 14 + 28 + 18 + 28 + 16;
 	fs->r = (struct grect){(screen_w - w) / 2, MENU_H + (screen_h - MENU_H - h) / 3, w, h};
-	fs->up = (struct grect){fs->r.x + 16, fs->r.y + 56, 32, 24};
-	fs->list = (struct grect){fs->r.x + 56, fs->r.y + 56, w - 72, FS_ROWS * CELL_H + 4};
-	fs->field = (struct grect){fs->r.x + 88, fs->list.y + fs->list.h + 14, w - 104, 24};
-	fs->ok = (struct grect){fs->r.x + w - 16 - 96 - 16 - 96, fs->r.y + h - 16 - 24, 96, 24};
-	fs->cancel = (struct grect){fs->r.x + w - 16 - 96, fs->r.y + h - 16 - 24, 96, 24};
+	int x0 = fs->r.x + 16, y0 = fs->r.y + 44;
+	fs->up = (struct grect){x0, y0, 32, 28};
+	fs->pathf = (struct grect){x0 + 40, y0, w - 32 - 40, 28};
+	fs->drv = (struct grect){x0, y0 + 38, drv_w, list_h};
+	fs->list = (struct grect){x0 + drv_w + 10, y0 + 38, w - 32 - drv_w - 10 - 18, list_h};
+	fs->bar = (struct grect){fs->list.x + fs->list.w + 2, fs->list.y, 16, list_h};
+	fs->field = (struct grect){fs->list.x + 6 * CELL_W, fs->list.y + list_h + 14,
+		14 * CELL_W, 28};
+	fs->ok = (struct grect){fs->r.x + w - 16 - 100 - 12 - 100, fs->r.y + h - 16 - 28, 100, 28};
+	fs->cancel = (struct grect){fs->r.x + w - 16 - 100, fs->r.y + h - 16 - 28, 100, 28};
 	fs->pressed = -1;
+	fs->focus = FS_FIELD_FILE;
 
 	struct gwindow *saved = dialog_win;
 	dialog_win = NULL;
 	dialog_open(fs->r);
 	if (!dialog_win) {
 		dialog_win = saved;
+		free(fs->items);
 		free(fs);
 		return 0;
 	}
+	gem_wheel_wanted = true;
 	draw_to_targets(fs->r, NULL, draw_fsel, fs);
 	int result = -1;
+	(void)wl_dialog_close_asked();
 	while (result < 0 && M.running) {
 		wl_flush_windows();
 		struct gem_ev e;
-		bool redraw = false;
 		if (wl_dialog_close_asked()) {
 			result = 0;
 			break;
@@ -1478,64 +1946,24 @@ int16_t fsel_input(uint32_t path_addr, uint32_t file_addr, const char *title)
 		if (gem_peek(GEV_BUTTON, &e, true)) {
 			if (!(e.buttons & 1))
 				continue;
-			if (in_r(e.x, e.y, fs->ok)) {
-				result = 1;
-			} else if (in_r(e.x, e.y, fs->cancel)) {
-				result = 0;
-			} else if (in_r(e.x, e.y, fs->up)) {
-				size_t l = strlen(fs->dir);
-				if (l > 3) {
-					fs->dir[l - 1] = 0;
-					char *s = strrchr(fs->dir, '\\');
-					if (s)
-						s[1] = 0;
-					fs_scan(fs);
-					redraw = true;
-				}
-			} else if (in_r(e.x, e.y, fs->list)) {
-				int k = fs->top + (e.y - fs->list.y - 2) / CELL_H;
-				if (k >= 0 && k < fs->n) {
-					if (fs->isdir[k] && e.clicks > 1) {
-						strncat(fs->dir, fs->names[k], sizeof(fs->dir) - strlen(fs->dir) - 2);
-						strcat(fs->dir, "\\");
-						fs_scan(fs);
-					} else if (!fs->isdir[k]) {
-						fs->sel = k;
-						snprintf(fs->file, sizeof(fs->file), "%s", fs->names[k]);
-						if (e.clicks > 1)
-							result = 1;
-					} else {
-						fs->sel = k;
-					}
-					redraw = true;
-				}
-			}
+			result = fs_click(fs, &e);
 		} else if (gem_peek(GEV_KEY, &e, true)) {
-			uint8_t c = (uint8_t)e.key, scan = (uint8_t)(e.key >> 8);
-			size_t l = strlen(fs->file);
-			if (c == '\r' || scan == 0x72)
-				result = 1;
-			else if (c == 27 || scan == 0x61)
-				result = 0;
-			else if (c == 8) {
-				if (l) fs->file[l - 1] = 0;
-			} else if (scan == 0x48 && fs->top > 0) {
-				fs->top--;
-			} else if (scan == 0x50 && fs->top + FS_ROWS < fs->n) {
-				fs->top++;
-			} else if (c > ' ' && l < 12) {
-				fs->file[l] = (char)toupper(c);
-				fs->file[l + 1] = 0;
-			}
-			redraw = true;
+			result = fs_key(fs, &e);
+		} else if (gem_peek(GEV_WHEEL, &e, true)) {
+			fs_scroll(fs, e.clicks * 3);
 		} else {
 			wl_wait(-1);
+			continue;
 		}
-		if (redraw && result < 0)
+		if (result < 0)
 			draw_to_targets(fs->r, NULL, draw_fsel, fs);
 	}
+	gem_wheel_wanted = false;
+	while (gem_peek(GEV_WHEEL, NULL, true))
+		;
 	dialog_close();
 	dialog_win = saved;
+	snprintf(fs_last_dir, sizeof(fs_last_dir), "%s", fs->dir);
 	/* Write back the folder (with the pattern) and the file name. */
 	char out[PATH_MAX];
 	snprintf(out, sizeof(out), "%s%s", fs->dir, fs->pattern);
@@ -1543,6 +1971,7 @@ int16_t fsel_input(uint32_t path_addr, uint32_t file_addr, const char *title)
 		mem_w8(path_addr + (uint32_t)i, (uint8_t)out[i]);
 	for (size_t i = 0; i <= strlen(fs->file) && i < 13; i++)
 		mem_w8(file_addr + (uint32_t)i, (uint8_t)fs->file[i]);
+	free(fs->items);
 	free(fs);
 	return (int16_t)(result > 0);
 }

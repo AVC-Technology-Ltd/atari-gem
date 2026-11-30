@@ -10,6 +10,8 @@
  *   AUTO    draw, then quit after a moment, printing GEM TEST OK
  *   DIALOG  open the dialog straight away
  *   ALERT   show the alert straight away
+ *   FSEL    show the file selector straight away, print what was chosen
+ *           and quit
  */
 #include "osbind.h"
 #include "gembind.h"
@@ -393,6 +395,17 @@ int main(void)
 	new_window();
 
 	short autotest = has_word("AUTO");
+	if (has_word("FSEL")) {
+		static char path[128] = "*.PRG", file[16] = "";
+		short button = 0;
+		fsel_exinput(path, file, &button, "Pick a program");
+		Cconws("FSEL ");
+		Cconws(path);
+		Cconws(" ");
+		Cconws(file);
+		Cconws(button ? " OK\r\n" : " CANCEL\r\n");
+		quit = 1;
+	}
 	if (has_word("DIALOG"))
 		do_dialog();
 	if (has_word("ALERT"))

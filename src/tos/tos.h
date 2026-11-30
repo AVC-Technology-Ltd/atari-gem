@@ -70,6 +70,7 @@ bool drive_map(int drive, const char *host_dir);
 void drive_set_default(int drive);
 int drive_default(void);
 uint32_t drive_bits(void);
+const char *drive_host(int drive);     /* the host folder behind a drive */
 /* Turn an Atari path into a host path. If `must_exist` the last component
  * is matched case-insensitively against the directory; otherwise only the
  * directories must exist. Returns 0 or a GEMDOS error. */

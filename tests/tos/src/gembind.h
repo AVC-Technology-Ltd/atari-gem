@@ -147,6 +147,13 @@ static short wind_calc(short type, short kind, short x, short y, short w,
 	return int_out[0];
 }
 static short wind_update(short mode) { int_in[0] = mode; return aes(107, 1, 1, 0, 0); }
+static short fsel_exinput(char *path, char *file, short *button, const char *title)
+{
+	addr_in[0] = (long)path; addr_in[1] = (long)file; addr_in[2] = (long)title;
+	aes(91, 0, 2, 3, 0);
+	*button = int_out[1];
+	return int_out[0];
+}
 static short rsrc_load(const char *name)
 { addr_in[0] = (long)name; return aes(110, 0, 1, 1, 0); }
 static short rsrc_free(void) { return aes(111, 0, 1, 0, 0); }

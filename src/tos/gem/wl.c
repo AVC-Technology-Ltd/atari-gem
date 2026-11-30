@@ -836,14 +836,21 @@ static void ptr_button(void *d, struct wl_pointer *p, uint32_t serial,
 	gem_post(&e);
 }
 
+bool gem_wheel_wanted;
+
 static void ptr_axis(void *d, struct wl_pointer *p, uint32_t time,
 	uint32_t axis, wl_fixed_t value)
 {
 	(void)d; (void)p; (void)time;
 	struct gwindow *w = window_for_surface(pointer_surface);
+	double v = wl_fixed_to_double(value);
+	if (w && w->dialog && gem_wheel_wanted && axis == WL_POINTER_AXIS_VERTICAL_SCROLL) {
+		struct gem_ev e = {.type = GEV_WHEEL, .clicks = v < 0 ? -1 : 1};
+		gem_post(&e);
+		return;
+	}
 	if (!w || w->dialog)
 		return;
-	double v = wl_fixed_to_double(value);
 	if (axis == WL_POINTER_AXIS_VERTICAL_SCROLL && (w->kind & (W_VSLIDE | W_UPARROW | W_DNARROW)))
 		gem_post_msg(WM_ARROWED, w->handle, v < 0 ? 2 : 3, 0, 0, 0);
 	else if (axis == WL_POINTER_AXIS_HORIZONTAL_SCROLL && (w->kind & (W_HSLIDE | W_LFARROW | W_RTARROW)))

@@ -10,8 +10,8 @@ GEMDOS, the BIOS and the XBIOS, in a terminal. It also runs **GEM
 programs** (`.PRG`, `.APP`) on GEM Desktop: their windows open as real
 desktop windows, and their menus appear on the desktop's menu bar while
 they are in front. This is the first stage of GEM support: simple GEM
-programs work, with GDOS-style fonts, and wider VDI coverage and the file
-selector are still growing (see [GEM programs](#gem-programs)).
+programs work, with GDOS-style fonts and a full file selector, and wider VDI
+coverage is still growing (see [GEM programs](#gem-programs)).
 
 ```sh
 gemrun HELLO.TOS
@@ -301,13 +301,18 @@ calls (TRAP #2) are answered by an AES and a VDI written in C:
 | graf | handle, mouse, mkstate, dragbox, rubberbox, slidebox, watchbox |
 | wind | create, open, close, delete, get, set, find, update, calc, new |
 | rsrc | load, free, gaddr, saddr, obfix |
-| fsel | input, with a simple dialog of its own |
+| fsel | input, exinput, with a selector of its own (see [The file selector](#the-file-selector)) |
 | scrp, shel | read and write the clipboard path; shel_read gives the program's own name |
 | VDI output | lines (widths, dashes), markers, fill area, bars, circles, ellipses, arcs, pies, rounded boxes, text with alignment and effects, justified text |
 | VDI attributes | colours, fill styles and patterns, user patterns, writing modes, clipping |
 | VDI raster | `vro_cpyfm`, `vrt_cpyfm` and `vr_trnfm` with planar memory forms |
 | VDI text | `vst_load_fonts`, `vqt_name`, `vst_font`, `vst_point`, `vst_height`, `vst_effects`, `vst_rotation`, `vst_alignment`, `v_justified` |
 | VDI queries | extended inquire, text extent and width, font info, colours, mouse and keys |
+
+`tests/tos/GEMTEST.PRG` (source in `tests/tos/src/gemtest.c`, resource built
+by `mkrsc.py`) is a small GEM program with a menu bar, windows, drawing,
+clicks, typing, a dialog, alerts and the file selector. `meson test` runs it on a headless GEM
+Desktop as the `gem` test.
 
 ### Fonts
 
@@ -337,14 +342,29 @@ width, between words or between letters. `vqt_extent`, `vqt_width`,
 picture above, and it checks the sizes the VDI reports. It runs as part of
 the `gem` test.
 
-`tests/tos/GEMTEST.PRG` (source in `tests/tos/src/gemtest.c`, resource built
-by `mkrsc.py`) is a small GEM program with a menu bar, windows, drawing,
-clicks, typing, a dialog and alerts. `meson test` runs it on a headless GEM
-Desktop as the `gem` test.
+### The file selector
+
+`fsel_input` and `fsel_exinput` show a selector in the desktop's style:
+
+- **Drives:** every drive the program has is listed down the left, with the
+  name of the folder or disk image behind it. On a disk opened on GEM
+  Desktop, for example, A: is the disk.
+- **Files:** the folder's files are listed with icons for folders,
+  programs and other files, and with their sizes and dates.
+- **Scrolling:** the scroll bar's thumb drags, a click above or below it
+  moves a page, and the mouse wheel scrolls.
+- **Folder field:** this holds the folder and the pattern (`C:\GAMES\*.PRG`).
+  Click it, or press Tab, to type in another folder or pattern.
+- **Keys:** typing a name jumps to it, and the up and down arrows choose.
+  Return opens a folder or picks the file, Backspace in an empty name goes
+  up a folder, and Escape or Undo cancels.
+- **Last folder:** when a program gives no folder, the selector starts
+  where the last one ended.
+
+![The file selector](screenshots/file-selector.png)
 
 ### Still to come
 
-- A richer file selector backed by the desktop's own folders.
 - Line-A drawing. (Programs that draw straight into screen memory now
   get [the ST screen in a window](#the-st-screen-in-a-window).)
 - Desk accessories, and running more than one GEM program as one GEM
