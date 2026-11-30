@@ -831,6 +831,7 @@ static int32_t gemdos_do(void);
 int32_t gemdos_call(void)
 {
 	int fn = arg_w(0);
+	history_at("gemdos", fn);
 	if (!M.trace)
 		return gemdos_do();
 	char args[64] = "";

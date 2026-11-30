@@ -204,6 +204,9 @@ static bool bus_error(uint32_t a, bool write)
 		 * reading low memory, where an ST would have pointed into ROM. */
 		return write && a < 0x800 &&
 			!(m68k_get_reg(NULL, M68K_REG_SR) & 0x2000);
+	if (a >= 0xFFFA40 && a < 0xFFFA60)
+		return true;                  /* no SFP004 maths card: C libraries
+		                                 probe for one, then use software */
 	if (a >= IO_BASE)
 		return false;                 /* hardware: lenient */
 	if (a >= ROM_BASE && a < ROM_BASE + ROM_SIZE)
@@ -225,13 +228,54 @@ static void check_bus(uint32_t a, uint32_t len, bool write)
 	}
 }
 
+/* With -t, the first program read of each system variable, Line-A
+ * variable and cookie jar address is logged: what a program learns about
+ * the machine without asking the OS. */
+static void trace_low_read(uint32_t a, int len, uint32_t v)
+{
+	static uint8_t seen[(0x1A00 - 0x400) / 8];
+	a &= 0xFFFFFF;
+	if (!M.trace || M.in_os || !M.running || a < 0x400 || a >= 0x1A00)
+		return;
+	uint32_t i = a - 0x400;
+	if (seen[i / 8] & (1u << (i % 8)))
+		return;
+	seen[i / 8] |= (uint8_t)(1u << (i % 8));
+	tos_log("program read %d bytes at $%04X: $%0*X (PC $%06X)", len, a, len * 2, v,
+		m68k_get_reg(NULL, M68K_REG_PPC));
+}
+
 /* Musashi's memory callbacks */
-unsigned int m68k_read_memory_8(unsigned int a) { check_bus(a, 1, false); return mem_r8(a); }
-unsigned int m68k_read_memory_16(unsigned int a) { check_bus(a, 2, false); return mem_r16(a); }
-unsigned int m68k_read_memory_32(unsigned int a) { check_bus(a, 4, false); return mem_r32(a); }
-void m68k_write_memory_8(unsigned int a, unsigned int v) { check_bus(a, 1, true); mem_w8(a, (uint8_t)v); }
-void m68k_write_memory_16(unsigned int a, unsigned int v) { check_bus(a, 2, true); mem_w16(a, (uint16_t)v); }
-void m68k_write_memory_32(unsigned int a, unsigned int v) { check_bus(a, 4, true); mem_w32(a, v); }
+unsigned int m68k_read_memory_8(unsigned int a) { check_bus(a, 1, false); unsigned v = mem_r8(a); trace_low_read(a, 1, v); return v; }
+unsigned int m68k_read_memory_16(unsigned int a) { check_bus(a, 2, false); unsigned v = mem_r16(a); trace_low_read(a, 2, v); return v; }
+unsigned int m68k_read_memory_32(unsigned int a) { check_bus(a, 4, false); unsigned v = mem_r32(a); trace_low_read(a, 4, v); return v; }
+/* GEMRUN_WATCH=addr[,len] (hex) logs every program write that touches
+ * those bytes, with the PC, and the instructions before it when
+ * GEMRUN_HISTORY is set too. */
+static uint32_t watch_lo = 1, watch_hi = 0;
+
+static void watch_setup(void)
+{
+	const char *w = getenv("GEMRUN_WATCH");
+	unsigned a, n = 4;
+	if (w && sscanf(w, "%x,%x", &a, &n) >= 1) {
+		watch_lo = a & 0xFFFFFF;
+		watch_hi = watch_lo + (n ? n : 1);
+	}
+}
+
+static void watch_write(uint32_t a, int len, uint32_t v)
+{
+	a &= 0xFFFFFF;
+	if (a + (uint32_t)len <= watch_lo || a >= watch_hi || M.in_os)
+		return;
+	tos_log("write of $%0*X to $%06X (PC $%06X)", len * 2, v, a,
+		m68k_get_reg(NULL, M68K_REG_PPC));
+}
+
+void m68k_write_memory_8(unsigned int a, unsigned int v) { check_bus(a, 1, true); watch_write(a, 1, v); mem_w8(a, (uint8_t)v); }
+void m68k_write_memory_16(unsigned int a, unsigned int v) { check_bus(a, 2, true); watch_write(a, 2, v); mem_w16(a, (uint16_t)v); }
+void m68k_write_memory_32(unsigned int a, unsigned int v) { check_bus(a, 4, true); watch_write(a, 4, v); mem_w32(a, v); }
 unsigned int m68k_read_disassembler_8(unsigned int a) { return mem_r8(a); }
 unsigned int m68k_read_disassembler_16(unsigned int a) { return mem_r16(a); }
 unsigned int m68k_read_disassembler_32(unsigned int a) { return mem_r32(a); }
@@ -346,6 +390,8 @@ static void build_low_memory(void)
 
 bool machine_init(uint32_t ram_size, int cpu)
 {
+	history_setup();
+	watch_setup();
 	memset(&M, 0, sizeof(M));
 	if (ram_size < (1u << 20))
 		ram_size = 1u << 20;
@@ -437,6 +483,88 @@ static const char *crash_names[] = {
 	"Line-A", "Line-F (no FPU on an ST)",
 };
 
+/* ---- instruction history (GEMRUN_HISTORY) ---- */
+
+#define HIST 2048
+static struct { uint32_t pc, r[16]; } hist[HIST];
+static unsigned hist_pos;
+static bool hist_on;
+static char hist_kind[16];
+static int hist_op = -1, hist_left = 1;
+static unsigned hist_len = 128;
+static bool hist_pc;
+
+void tos_instr_hook(unsigned int pc)
+{
+	if (!hist_on || M.in_os)
+		return;
+	unsigned i = hist_pos++ % HIST;
+	hist[i].pc = pc;
+	for (int r = 0; r < 16; r++)
+		hist[i].r[r] = m68k_get_reg(NULL, (m68k_register_t)(M68K_REG_D0 + r));
+	if (hist_pc && (pc & 0xFFFFFF) == (uint32_t)hist_op)
+		history_at("pc", hist_op);
+}
+
+void history_setup(void)
+{
+	const char *h = getenv("GEMRUN_HISTORY");
+	if (!h || !*h)
+		return;
+	hist_on = true;
+	char kind[16];
+	int n = 1;
+	unsigned op, len = 128;
+	if (sscanf(h, "%15[a-z]:%x:%d:%u", kind, &op, &n, &len) >= 2) {
+		hist_len = len < 1 ? 1 : len > HIST ? HIST : len;
+		hist_pc = !strcmp(kind, "pc");
+		snprintf(hist_kind, sizeof(hist_kind), "%s", kind);
+		/* AES and VDI opcodes are usually written in decimal. */
+		if (!strcmp(kind, "aes") || !strcmp(kind, "vdi"))
+			sscanf(h, "%*[a-z]:%u", &op);
+		hist_op = (int)op;
+		hist_left = n > 0 ? n : 1;
+	}
+}
+
+static void history_dump(const char *why)
+{
+	if (!hist_on)
+		return;
+	tos_log("the last instructions before %s (registers that changed):", why);
+	unsigned n = hist_pos < hist_len ? hist_pos : hist_len;
+	uint32_t prev[16];
+	bool have_prev = false;
+	for (unsigned k = 0; k < n; k++) {
+		unsigned i = (hist_pos - n + k) % HIST;
+		char dis[100], line[400];
+		m68k_disassemble(dis, hist[i].pc, (unsigned)cpu_type);
+		int len = snprintf(line, sizeof(line), "  $%06X  %-28s", hist[i].pc, dis);
+		for (int r = 0; r < 16 && len < 380; r++)
+			if (!have_prev || hist[i].r[r] != prev[r])
+				len += snprintf(line + len, sizeof(line) - (size_t)len, " %c%d=%X",
+					r < 8 ? 'D' : 'A', r & 7, hist[i].r[r]);
+		tos_log("%s", line);
+		memcpy(prev, hist[i].r, sizeof(prev));
+		have_prev = true;
+	}
+}
+
+void history_at(const char *kind, int op)
+{
+	if (!hist_on || op != hist_op || strcmp(kind, hist_kind) || hist_left <= 0)
+		return;
+	if (--hist_left == 0) {
+		char why[40];
+		bool dec = !strcmp(kind, "aes") || !strcmp(kind, "vdi");
+		if (hist_pc)
+			snprintf(why, sizeof(why), "reaching $%06X", op);
+		else
+			snprintf(why, sizeof(why), dec ? "%s call %d" : "%s call $%X", kind, op);
+		history_dump(why);
+	}
+}
+
 static void crash(int vector)
 {
 	uint32_t sp = ssp();
@@ -469,6 +597,7 @@ static void crash(int vector)
 			r == M68K_REG_A0 ? " /" : " ", r < M68K_REG_A0 ? 'D' : 'A', r & 7,
 			m68k_get_reg(NULL, (m68k_register_t)r));
 	tos_log("  registers:%s USP=%08X", regs, m68k_get_reg(NULL, M68K_REG_USP));
+	history_dump("the crash");
 	gem_crash_alert(gemrun_program_name(), vector, crash_names[vector - 2], pc);
 	machine_exit(-vector);
 }

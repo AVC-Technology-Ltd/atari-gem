@@ -204,6 +204,10 @@ int main(void)
 	check(*(volatile long *)8 != 0, "user mode can read the vectors");
 	probe_addr = 0x500000;
 	check(Supexec(probe_bus) == 1, "reading past the end of memory is a bus error");
+	probe_addr = 0xFFFA40;
+	check(Supexec(probe_bus) == 1, "there is no SFP004 maths card");
+	probe_addr = 0xFFFA01;
+	check(Supexec(probe_bus) == 0, "the MFP is there");
 	probe_addr = 0x10000;
 	check(Supexec(probe_bus) == 0, "reading memory is not");
 	probe_addr = 0xE00000;
