@@ -598,6 +598,19 @@ static void run_atari_program(struct server *s, const char *path)
 	spawn(cmd);
 }
 
+static void open_as_text(struct server *s, const char *path)
+{
+	for (int i = 0; i < s->cfg.n_accessories; i++) {
+		if (strcmp(s->cfg.accessories[i].name, "Text Editor") == 0) {
+			char *argv[] = {s->cfg.accessories[i].command, (char *)path, NULL};
+			spawn_argv(argv);
+			return;
+		}
+	}
+	char *argv[] = {s->cfg.terminal, "-e", "less", (char *)path, NULL};
+	spawn_argv(argv);
+}
+
 void open_path(struct server *s, const char *path, enum fs_kind kind)
 {
 	size_t n = strlen(path);
@@ -628,9 +641,17 @@ void open_path(struct server *s, const char *path, enum fs_kind kind)
 			return;
 		}
 	}
-	if (kind == KIND_APP && access(path, X_OK) == 0) {
+	if (kind == KIND_APP && access(path, X_OK) == 0 &&
+			fs_is_native_program(path)) {
 		char *argv[] = {(char *)path, NULL};
 		spawn_argv(argv);
+		return;
+	}
+	/* Anything else is never run, even with the execute bit set (every
+	 * file on a Windows drive under WSL has it). Unknown files that read
+	 * as text open in the text editor, or in a terminal viewer. */
+	if ((kind == KIND_FILE || kind == KIND_APP) && fs_looks_like_text(path)) {
+		open_as_text(s, path);
 		return;
 	}
 	char *argv[] = {"xdg-open", (char *)path, NULL};

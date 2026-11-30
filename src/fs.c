@@ -61,6 +61,37 @@ enum fs_kind fs_kind_for_name(const char *name, bool is_dir, bool executable)
 	return KIND_FILE;
 }
 
+static ssize_t read_head(const char *path, unsigned char *buf, size_t len)
+{
+	int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+	if (fd < 0)
+		return -1;
+	struct stat st;
+	ssize_t n = -1;
+	if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode))
+		n = read(fd, buf, len);
+	close(fd);
+	return n;
+}
+
+bool fs_is_native_program(const char *path)
+{
+	unsigned char b[4];
+	ssize_t n = read_head(path, b, sizeof(b));
+	if (n >= 2 && b[0] == '#' && b[1] == '!')
+		return true;
+	return n == 4 && b[0] == 0x7f && b[1] == 'E' && b[2] == 'L' && b[3] == 'F';
+}
+
+bool fs_looks_like_text(const char *path)
+{
+	unsigned char b[4096];
+	ssize_t n = read_head(path, b, sizeof(b));
+	if (n < 0)
+		return false;
+	return memchr(b, 0, n) == NULL;
+}
+
 const char *fs_kind_name(enum fs_kind kind)
 {
 	switch (kind) {
@@ -138,8 +169,12 @@ int fs_list_dir(const char *path, struct fs_list *out, bool show_hidden)
 		e->is_dir = S_ISDIR(st.st_mode);
 		e->size = e->is_dir ? 0 : st.st_size;
 		e->mtime = st.st_mtime;
-		e->kind = fs_kind_for_name(e->name, e->is_dir,
-			!e->is_dir && (st.st_mode & 0111));
+		e->kind = fs_kind_for_name(e->name, e->is_dir, false);
+		/* A file with no known extension is a program only if it has the
+		 * execute bit and starts like one; the header is read only then. */
+		if (e->kind == KIND_FILE && (st.st_mode & 0111) &&
+				fs_is_native_program(full))
+			e->kind = KIND_APP;
 		out->total_size += e->size;
 	}
 	closedir(d);
