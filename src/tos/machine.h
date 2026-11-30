@@ -16,7 +16,7 @@
 #define RAM_DEFAULT      (4u << 20)       /* 4 MB, a Mega ST 4 */
 #define RAM_MAX          (14u << 20)      /* the most an ST/STE can address */
 #define ROM_BASE         0xE00000u        /* where TOS 2.06 lives */
-#define ROM_SIZE         0x10000u
+#define ROM_SIZE         0x40000u         /* 256 KB, as TOS 2.06 */
 #define IO_BASE          0xFF8000u
 
 /* Low memory that the fake OS owns. */
@@ -28,6 +28,10 @@
 #define SYS_BASEPAGE     0x2000u          /* parent of the first program */
 #define SSP_TOP          0x8000u          /* supervisor stack grows down */
 #define MEMBOT           0x8000u
+#define BPB_AREA         0x1A00u          /* Getbpb answers, 32 bytes a drive */
+#define IKBD_PACKET      0x1B00u          /* mouse packet for the mouse vector */
+#define IKBD_BUSY        0x1B04u          /* set while the vector runs */
+#define IKBD_ROUTINE     (ROM_BASE + 0x400u)
 
 /* Stubs in the fake ROM, 4 bytes each: ILLEGAL, RTE. */
 enum stub {
@@ -39,6 +43,7 @@ enum stub {
 	STUB_TRAP_OTHER,    /* TRAP #0, #3-#12, #15: ignored */
 	STUB_PRG_RETURN,    /* program fell off its end with RTS */
 	STUB_CALL_RETURN,   /* end of a 68000 routine called from C */
+	STUB_SUB_RETURN,    /* end of a routine machine_call ran */
 	STUB_CRASH,         /* bus/address/illegal/... errors, one per vector */
 	STUB_COUNT = STUB_CRASH + 10,
 };
@@ -56,6 +61,16 @@ struct machine {
 	bool running;
 	int exit_code;
 	uint64_t start_ms;
+	uint32_t phys;            /* screen memory being shown (Setscreen) */
+	int rez;                  /* 0 low 320x200x16, 1 medium 640x200x4, 2 high */
+	uint16_t palette[16];     /* ST/STE colours, $0RGB */
+	bool rez_changed;
+	bool screen_dirty;        /* the program wrote to screen memory */
+	bool in_os;
+	bool sub_done;             /* machine_call's routine has returned */               /* inside a TOS call */
+	uint64_t last_os_ms;      /* when the last TOS call ended */
+	uint32_t last_io;         /* last hardware register read, for reports */
+	uint32_t bus_error_addr;  /* where the last bus error was */
 };
 
 extern struct machine M;
@@ -83,9 +98,13 @@ void machine_start_child(uint32_t bp);
 uint32_t frame_size(void);
 /* Stop at the end of the current instruction with this exit code. */
 void machine_exit(int code);
+/* End the current slice of 68000 time after this instruction (so that
+ * interrupts and windows get their turn). */
+void machine_yield(void);
 
 /* 200 Hz tick count since start, like _hz_200. */
 uint32_t machine_hz200(void);
+uint64_t machine_now_ms(void);
 
 /* Arguments of the TOS call being handled: the word/long at byte offset
  * `off` from the caller's stack pointer (offset 0 is the function number). */
@@ -94,6 +113,18 @@ uint32_t arg_l(int off);
 /* Make the call return from a different place, with a frame for RTE. */
 uint32_t caller_sp(void);
 bool caller_was_super(void);
+
+/* Called between slices of 68000 time and while TOS waits. */
+void machine_idle(void);
+/* Interrupts, as the ST's hardware would raise them. False if the CPU
+ * has them masked or one is still being handled. */
+/* Run a routine of the program's now, from inside a TOS call (an AES
+ * USERDEF object's drawing, say), in supervisor mode, with `len` bytes of
+ * `block` copied onto the stack and their address as its one argument.
+ * Gives back D0. */
+int32_t machine_call(uint32_t func, const void *block, int len);
+bool machine_mouse_packet(uint8_t header, int dx, int dy);
+void machine_vbl(void);
 
 void tos_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 

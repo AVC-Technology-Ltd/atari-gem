@@ -12,6 +12,9 @@
  *   terminal=foot
  *   accessory=Terminal|foot
  *   icon=home:24,40       (saved desktop icon positions)
+ *
+ * The GEM Desktop CPX module in the Control Panel edits it too
+ * (src/control.c), and the desktop takes up its changes as they are made.
  */
 #define _GNU_SOURCE
 #include <stdio.h>
@@ -102,6 +105,9 @@ void config_load(struct config *cfg)
 	FILE *f = fopen(cfg->path, "r");
 	if (!f)
 		return;
+	struct stat st;
+	if (fstat(fileno(f), &st) == 0)
+		cfg->mtime = st.st_mtim;
 	bool custom_accessories = false;
 	char line[1024];
 	while (fgets(line, sizeof(line), f)) {
@@ -169,7 +175,7 @@ static void mkdirs_for(const char *file)
 	mkdir(dir, 0755);
 }
 
-void config_save(const struct config *cfg)
+void config_save(struct config *cfg)
 {
 	if (!cfg->path[0])
 		return;
@@ -193,6 +199,9 @@ void config_save(const struct config *cfg)
 			cfg->icons[i].y);
 	fclose(f);
 	rename(tmp, cfg->path);
+	struct stat st;
+	if (stat(cfg->path, &st) == 0)
+		cfg->mtime = st.st_mtim;
 }
 
 bool config_icon_pos(const struct config *cfg, const char *id, int *x, int *y)

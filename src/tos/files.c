@@ -50,6 +50,11 @@ int drive_default(void)
 	return cur_drive;
 }
 
+const char *drive_host(int d)
+{
+	return d >= 0 && d < MAX_DRIVES ? drive_root[d] : NULL;
+}
+
 uint32_t drive_bits(void)
 {
 	uint32_t b = 0;

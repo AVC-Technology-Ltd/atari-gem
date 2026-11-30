@@ -76,6 +76,41 @@ static long os_version(void)
 	return *(unsigned short *)(sysbase + 2);
 }
 
+/* Runs in supervisor mode via Supexec: does reading probe_addr give a bus
+ * error? The handler at $8 puts the stack back and carries on, the way
+ * programs probe for hardware and memory. */
+volatile long probe_addr;
+long probe_bus(void);
+__asm__(
+	"	.text\n"
+	"	.globl probe_bus\n"
+	"probe_bus:\n"
+	"	move.l 8.w,%a1\n"
+	"	lea 1f(%pc),%a0\n"
+	"	move.l %a0,8.w\n"
+	"	move.l %sp,%a2\n"
+	"	moveq #0,%d1\n"
+	"	move.l probe_addr,%a0\n"
+	"	tst.b (%a0)\n"
+	"	bra.s 2f\n"
+	"1:	move.l %a2,%sp\n"
+	"	moveq #1,%d1\n"
+	"2:	move.l %a1,8.w\n"
+	"	move.l %d1,%d0\n"
+	"	rts\n");
+
+/* Supervisor mode: read the last long of a 256 KB ROM, then the next. */
+long rom_end(void);
+__asm__(
+	"	.text\n"
+	"	.globl rom_end\n"
+	"rom_end:\n"
+	"	move.l 0xE3FFFC,%d0\n"
+	"	move.l #0xE40000,probe_addr\n"
+	"	bsr probe_bus\n"
+	"	subq.l #1,%d0\n"
+	"	rts\n");
+
 static int child(void)
 {
 	puts_("child: running, returning 42\r\n");
@@ -96,6 +131,8 @@ int main(void)
 	check(Sversion() == 0x2000, "Sversion reports GEMDOS 0.20");
 	check(Getrez() == 2, "Getrez reports ST high");
 	check(Dgetdrv() == 2, "current drive is C:");
+	char *env = *(char **)(_basepage + 0x2C);
+	check(env != 0 && env[0] != 0, "the basepage has an environment");
 
 	/* Memory */
 	long largest = Malloc(-1L);
@@ -125,6 +162,8 @@ int main(void)
 	check(streq(buf, "gemrun"), "file holds what was written");
 	check(Fseek(0L, (short)h, 2) == 6, "Fseek to the end");
 	check(Fseek(10L, (short)h, 0) < 0, "Fseek past the end fails");
+	Fseek(0L, (short)h, 0);
+	check(Fread((short)h, 0xFFFFFFL, buf) == 6, "Fread of $FFFFFF bytes reads the whole file");
 	Fclose((short)h);
 	check(Fopen("NOSUCH.TXT", 0) == -33, "Fopen of a missing file gives EFILNF");
 
@@ -161,6 +200,14 @@ int main(void)
 	check(Super(1L) == 0, "back in user mode");
 	(void)t0;
 	check(Supexec(os_version) == 0x0206, "Supexec reads TOS 2.06 from the OS header");
+	check(Supexec(rom_end) == 0, "the ROM is 256 KB, as TOS 2.06");
+	check(*(volatile long *)8 != 0, "user mode can read the vectors");
+	probe_addr = 0x500000;
+	check(Supexec(probe_bus) == 1, "reading past the end of memory is a bus error");
+	probe_addr = 0x10000;
+	check(Supexec(probe_bus) == 0, "reading memory is not");
+	probe_addr = 0xE00000;
+	check(Supexec(probe_bus) == 0, "reading the ROM is not");
 
 	/* Processes */
 	char tail[8] = {5, 'c', 'h', 'i', 'l', 'd', 0};

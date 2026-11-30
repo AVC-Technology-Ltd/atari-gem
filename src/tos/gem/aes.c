@@ -42,6 +42,11 @@ void aes_reset(void)
 
 /* ---- windows ---- */
 
+bool aes_app_inited(void)
+{
+	return app_inited;
+}
+
 struct gwindow *window_by_handle(int h)
 {
 	for (int i = 0; i < MAX_WINDOWS; i++)
@@ -320,18 +325,23 @@ static void evnt(const struct evspec *s, struct evresult *r)
 			r->kstate = e.kstate;
 		}
 		if (!(r->which) && (s->flags & MU_BUTTON)) {
+			/* bit 8 of the clicks asks for any state but the one given */
+			bool negate = s->clicks & 0x100;
+			int clicks = s->clicks & 0xFF;
 			while (gem_peek(GEV_BUTTON, &e, true)) {
-				if ((e.buttons & s->mask) == (s->state & s->mask)) {
+				bool match = (e.buttons & s->mask) == (s->state & s->mask);
+				if (match != negate) {
 					r->which |= MU_BUTTON;
-					r->clicks = s->clicks > 1 ? e.clicks : 1;
+					r->clicks = clicks > 1 ? e.clicks : 1;
 					r->mx = e.x;
 					r->my = e.y;
 					break;
 				}
 			}
-			if (!r->which && (s->state & s->mask) == 0 && (mouse_buttons & s->mask) == 0 &&
+			bool now = (mouse_buttons & s->mask) == (s->state & s->mask);
+			if (!r->which && (negate ? !now : (now && (s->state & s->mask) == 0)) &&
 					!gem_peek(GEV_BUTTON, NULL, false)) {
-				r->which |= MU_BUTTON; /* waiting for a release that happened */
+				r->which |= MU_BUTTON; /* the buttons are already so */
 				r->clicks = 1;
 			}
 		}
@@ -430,7 +440,32 @@ static const char *aes_name(int op)
 	}
 }
 
+static void aes_do(uint32_t pb);
+
+/* With -t, each call with its int_in words and what it put in int_out. */
 void aes_call(uint32_t pb)
+{
+	if (!M.trace) {
+		aes_do(pb);
+		return;
+	}
+	uint32_t ctl = mem_r32(pb), in = mem_r32(pb + 8), out = mem_r32(pb + 12);
+	int op = (int16_t)mem_r16(ctl), nin = (int16_t)mem_r16(ctl + 2);
+	char args[128] = "";
+	for (int i = 0; i < nin && i < 16; i++)
+		snprintf(args + strlen(args), sizeof(args) - strlen(args), " %04X",
+			mem_r16(in + 2u * (uint32_t)i));
+	tos_log("AES %d %s:%s", op, aes_name(op), args);
+	aes_do(pb);
+	int nout = (int16_t)mem_r16(ctl + 4);
+	char res[128] = "";
+	for (int i = 0; i < nout && i < 8; i++)
+		snprintf(res + strlen(res), sizeof(res) - strlen(res), " %04X",
+			mem_r16(out + 2u * (uint32_t)i));
+	tos_log("  -> %s", res);
+}
+
+static void aes_do(uint32_t pb)
 {
 	control = mem_r32(pb);
 	global = mem_r32(pb + 4);
@@ -439,8 +474,6 @@ void aes_call(uint32_t pb)
 	addr_in = mem_r32(pb + 16);
 	addr_out = mem_r32(pb + 20);
 	int op = (int16_t)mem_r16(control);
-	if (M.trace)
-		tos_log("AES %d %s", op, aes_name(op));
 	IO(0, 1);
 
 	switch (op) {

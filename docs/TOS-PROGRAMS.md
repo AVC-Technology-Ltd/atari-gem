@@ -10,8 +10,8 @@ GEMDOS, the BIOS and the XBIOS, in a terminal. It also runs **GEM
 programs** (`.PRG`, `.APP`) on GEM Desktop: their windows open as real
 desktop windows, and their menus appear on the desktop's menu bar while
 they are in front. This is the first stage of GEM support: simple GEM
-programs work, and wider VDI coverage, fonts and the file selector are
-still growing (see [GEM programs](#gem-programs)).
+programs work, with GDOS-style fonts and a full file selector, and wider VDI
+coverage is still growing (see [GEM programs](#gem-programs)).
 
 ```sh
 gemrun HELLO.TOS
@@ -83,13 +83,23 @@ SoftFloat 2b, whose permissive licence asks that its notice is kept; it is.
 | `$000400`–`$0005FF` | System variables (`_hz_200`, `_sysbase`, `_memtop`, `_p_cookies`, …) |
 | `$001400` | Line-A variables |
 | `$001900` | Cookie jar (`_CPU`, `_MCH` = ST, `_FPU`, `_VDO`, `GEMR`) |
+| `$001A00` | Getbpb answers, and the mouse packet for the IKBD vector |
 | `$004000`–`$007FFF` | Supervisor stack |
 | `$008000`–screen | Program memory (Malloc, basepages) |
-| top 32 KB of RAM | Screen buffer, 640×400 mono |
-| `$E00000` | Fake ROM: OS header (says TOS 2.06), stubs |
-| `$FF8000`– | Hardware registers: read as 0, writes ignored |
+| top 32 KB of RAM | Screen memory (32000 bytes, any of the three resolutions) |
+| `$E00000` | Fake ROM: OS header (says TOS 2.06), stubs, keyboard interrupt |
+| `$FA0000`–`$FBFFFF` | Cartridge port: reads as 0 |
+| `$FF8000`– | Hardware registers: see below |
 
 Memory is 4 MB by default (`-m 1` to `-m 14`).
+
+As on an ST, the 68000 gets a **bus error** (2 bombs) when it touches an
+address where nothing is: past the end of memory, between the ROM and the
+hardware registers, or the first 2 KB from user mode; and when it writes to
+the ROM or the cartridge. Programs that probe for memory or hardware with
+their own bus error handler see what they would on a real machine, and a
+program that jumps into nowhere stops at once with a crash alert rather
+than running on through empty memory.
 
 ### Files and drives
 
@@ -146,13 +156,79 @@ small TOS programs and a `README.TXT`, all built from this repository.
 
 ![A floppy image opened on the desktop](screenshots/floppy-image.png)
 
+Programs that read the disk itself, such as virus killers and disk
+utilities, can: `Floprd`, `Flopwr`, `Flopfmt`, `Flopver`, `Rwabs` and
+`Getbpb` work on drives backed by an image. Sectors written that way are
+saved into the image too (when files were also changed, the files win but
+a new boot sector is kept). On GEM Desktop, gemrun is given the image as
+well as its folder (`-r A=IMAGE`); it writes changed sectors straight into
+the image when the program ends, and the desktop notices and reads the
+disk again.
+
 ### The console
 
-Output goes through a VT52-to-ANSI translator, and the Atari character set
-is turned into UTF-8 (accented letters, Hebrew, Greek and maths symbols).
-Keys get ST scancodes, including arrows, Insert, Delete, Help (Page Up),
-Undo (Page Down) and F1–F4. Piped input and output work, so programs can be
-scripted and tested.
+In a terminal, output goes through a VT52-to-ANSI translator, and the Atari
+character set is turned into UTF-8 (accented letters, Hebrew, Greek and
+maths symbols). Keys get ST scancodes, including arrows, Insert, Delete,
+Help (Page Up), Undo (Page Down) and F1–F4. Piped input and output work, so
+programs can be scripted and tested.
+
+### The ST screen in a window
+
+Programs started from GEM Desktop have no terminal, and many `.PRG` files
+are not GEM programs at all: utilities with a text screen, and games that
+draw straight into screen memory. GEM Desktop starts every `.PRG`, `.APP`
+and `.GTP` with `gemrun -w`, and the first time such a program prints
+through TOS or writes to screen memory, its screen appears in a window
+(GEM programs, which call `appl_init`, get their own windows instead).
+
+![A TOS program's screen in a window](screenshots/st-screen.png)
+![A low-resolution program with its own palette and mouse pointer](screenshots/st-colour.png)
+
+* **All three resolutions**: high (640×400 mono, the default), medium
+  (640×200, 4 colours) and low (320×200, 16 colours), chosen with
+  `Setscreen` or the shifter register. The window is always 640×400; low
+  resolution pixels are doubled. Colours come from `Setpalette`, `Setcolor`
+  or the palette registers, ST or STE.
+* **Screen memory**: whatever `Physbase` points at is shown, so `Setscreen`
+  page flipping works. The console is drawn into screen memory, VT52 and
+  all, with the 8×16 font in high resolution and 8×8 in the others, so
+  text and graphics mix as on an ST.
+* **Keyboard**: keys typed into the window reach `Bconin`, `Crawcin`,
+  `Cconis` and the rest; `Kbshift` sees Shift, Control and Alternate.
+* **Mouse**: a program that sets the IKBD mouse vector (`Initmous`, or
+  through `Kbdvbase`) gets relative mouse packets as the pointer moves over
+  the window, with the buttons, from a keyboard interrupt, as on an ST.
+  The desktop's pointer is hidden there, since such programs draw their own.
+* **Vertical blank**: a handler the program puts at `$70` is called 50
+  times a second.
+* **Closing the window** ends the program.
+* Some old utilities call `appl_init` and open a blank, borderless window
+  over the whole desk to keep GEM off the screen, then draw on the screen
+  themselves. That window is not shown; the ST screen is.
+
+### Stuck and crashed programs
+
+A program that makes no TOS calls for 8 seconds while it has a window gets
+an alert: *"… is not responding. Wait for it, or quit it?"*. Wait asks again
+30 seconds later; Quit ends it, and gemrun logs where it was (the program
+counter and the last hardware register it read). Run from a terminal, it
+just says so once. A crash also shows an alert when the program has a window,
+rather than vanishing. The alert draws one bomb for each bomb, as an ST did,
+and gemrun's log gives the program counter, whether the program was in
+user or supervisor mode, and the code it stopped at.
+
+GEM Desktop starts only one copy of each program: double-clicking a program
+that is already running (or stuck) says so instead of starting another.
+
+### Hardware registers
+
+There is no emulated hardware, but a few registers that programs poll in a
+loop give answers that move on, so the loop ends: the keyboard ACIA says it
+is ready to send, the video address counter sweeps the screen, the MFP
+timer data registers count down, and GPIP says there is a mono monitor.
+The video base and shifter resolution registers and the palette work.
+Everything else reads as 0 and ignores writes.
 
 ## What works
 
@@ -165,8 +241,9 @@ scripted and tested.
 | GEMDOS memory | Malloc, Mxalloc, Mfree, Mshrink |
 | GEMDOS processes | Pexec (modes 0, 3, 4, 5, 6, 7), Pterm0, Pterm, Ptermres, Super |
 | GEMDOS misc | Sversion, Tgetdate, Tgettime |
-| BIOS | Bconstat, Bconin, Bconout, Setexc, Tickcal, Drvmap, Kbshift; disks report "not ready" |
-| XBIOS | Physbase, Logbase, Getrez, Supexec, Random, Gettime, Keytbl, Iorec, Kbdvbase, Vsync, and harmless answers for the rest |
+| BIOS | Bconstat, Bconin, Bconout, Setexc, Tickcal, Drvmap, Kbshift, Rwabs, Getbpb (on floppy images) |
+| XBIOS | Initmous, Physbase, Logbase, Getrez, Setscreen, Setpalette, Setcolor, Floprd, Flopwr, Flopfmt, Flopver, Supexec, Random, Gettime, Keytbl, Iorec, Kbdvbase, Vsync, and harmless answers for the rest |
+| Interrupts | Vertical blank (a handler at `$70`), and the keyboard interrupt for mouse packets |
 | Line-A | `$A000` init returns the tables; mouse show/hide accepted |
 | AES/VDI | See [GEM programs](#gem-programs); without a display, GEM programs are told there is no GEM |
 
@@ -219,30 +296,77 @@ calls (TRAP #2) are answered by an AES and a VDI written in C:
 | appl | init, exit, find, read, write |
 | evnt | keybd, button, mouse, mesag, timer, multi, dclick |
 | menu | bar, icheck, ienable, tnormal, text, register |
-| objc | add, delete, draw, find, offset, order, edit, change |
+| objc | add, delete, draw, find, offset, order, edit, change; USERDEF objects are drawn by the program's own routine |
 | form | do, dial, alert, error, center |
 | graf | handle, mouse, mkstate, dragbox, rubberbox, slidebox, watchbox |
 | wind | create, open, close, delete, get, set, find, update, calc, new |
-| rsrc | load, free, gaddr, saddr, obfix |
-| fsel | input, with a simple dialog of its own |
+| rsrc | load, free, gaddr, saddr, obfix; resources built into a program (through `ap_ptree`) work too |
+| fsel | input, exinput, with a selector of its own (see [The file selector](#the-file-selector)) |
 | scrp, shel | read and write the clipboard path; shel_read gives the program's own name |
 | VDI output | lines (widths, dashes), markers, fill area, bars, circles, ellipses, arcs, pies, rounded boxes, text with alignment and effects, justified text |
 | VDI attributes | colours, fill styles and patterns, user patterns, writing modes, clipping |
 | VDI raster | `vro_cpyfm`, `vrt_cpyfm` and `vr_trnfm` with planar memory forms |
+| VDI text | `vst_load_fonts`, `vqt_name`, `vst_font`, `vst_point`, `vst_height`, `vst_effects`, `vst_rotation`, `vst_alignment`, `v_justified` |
 | VDI queries | extended inquire, text extent and width, font info, colours, mouse and keys |
 
 `tests/tos/GEMTEST.PRG` (source in `tests/tos/src/gemtest.c`, resource built
 by `mkrsc.py`) is a small GEM program with a menu bar, windows, drawing,
-clicks, typing, a dialog and alerts. `meson test` runs it on a headless GEM
+clicks, typing, a dialog, alerts and the file selector. `meson test` runs it on a headless GEM
 Desktop as the `gem` test.
+
+### Fonts
+
+Font 1 is the system font: monospaced, in the cells the AES uses (8×16
+at 10 point). `vst_load_fonts` adds three GDOS fonts, which `vqt_name`
+lists and `vst_font` picks:
+
+| Id | Name | Drawn with |
+| --- | --- | --- |
+| 2 | Swiss | the system's sans-serif font |
+| 14 | Dutch | the system's serif font |
+| 15 | Typewriter | the system's monospaced font |
+
+They come from fontconfig, so they are whatever fonts the Pi has for those
+families (usually DejaVu). They are proportional and come in any size;
+10 point is 16 pixels, as with the system font. Bold and italic use the
+font's real bold and italic faces. The other effects (light, underlined,
+outlined and shadowed) and the four rotations (0, 90, 180 and 270
+degrees) work with every font. `v_justified` spreads text over the given
+width, between words or between letters. `vqt_extent`, `vqt_width`,
+`vqt_fontinfo` and `vqt_attributes` measure the font in use, and
+`vqt_extent` turns its box with the text.
+
+![GEM fonts](screenshots/gem-fonts.png)
+
+`tests/tos/FONTS.PRG` (source in `tests/tos/src/fonts.c`) draws the
+picture above, and it checks the sizes the VDI reports. It runs as part of
+the `gem` test.
+
+### The file selector
+
+`fsel_input` and `fsel_exinput` show a selector in the desktop's style:
+
+- **Drives:** every drive the program has is listed down the left, with the
+  name of the folder or disk image behind it. On a disk opened on GEM
+  Desktop, for example, A: is the disk.
+- **Files:** the folder's files are listed with icons for folders,
+  programs and other files, and with their sizes and dates.
+- **Scrolling:** the scroll bar's thumb drags, a click above or below it
+  moves a page, and the mouse wheel scrolls.
+- **Folder field:** this holds the folder and the pattern (`C:\GAMES\*.PRG`).
+  Click it, or press Tab, to type in another folder or pattern.
+- **Keys:** typing a name jumps to it, and the up and down arrows choose.
+  Return opens a folder or picks the file, Backspace in an empty name goes
+  up a folder, and Escape or Undo cancels.
+- **Last folder:** when a program gives no folder, the selector starts
+  where the last one ended.
+
+![The file selector](screenshots/file-selector.png)
 
 ### Still to come
 
-- Fonts other than the system font (GDOS), and text sizes beyond the
-  8×8 and 8×16 cells.
-- A richer file selector backed by the desktop's own folders.
-- Programs that draw straight into screen memory or use Line-A drawing,
-  which need a window showing the whole virtual screen.
+- Line-A drawing. (Programs that draw straight into screen memory now
+  get [the ST screen in a window](#the-st-screen-in-a-window).)
 - Desk accessories, and running more than one GEM program as one GEM
   "session".
 - Window placement: Wayland lets the desktop choose where windows go, so a
@@ -251,10 +375,13 @@ Desktop as the `gem` test.
 ## Not done yet
 
 - Line-A drawing, and the GEM parts listed under "Still to come".
-- Hardware access (sound chip, blitter, MFP timers, interrupts). Programs
-  that drive the hardware directly, such as most games and demos, need a
-  full-machine emulator like Hatari.
+- Hardware access (sound chip, blitter, MFP timer interrupts, the
+  keyboard through the ACIA, joysticks). Programs that drive the hardware
+  directly, such as most demos and many games, need a full-machine emulator
+  like Hatari. Games that use TOS for their keys and mouse, and draw into
+  screen memory, can run.
 - Long file names and Pexec `ARGV` passing; command lines are cut to 125
   characters.
-- Raw disk access (`Rwabs`, `Floprd`) reports "drive not ready", even for
-  floppy images: programs see their files, not their sectors.
+- Raw disk access works only on floppy images, not on folders, and there
+  is no floppy controller: programs that program the FDC themselves (copy
+  protection, fast loaders) do not work.

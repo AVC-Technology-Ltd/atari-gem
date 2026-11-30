@@ -77,6 +77,7 @@ if have_gem
 		'src/tos/gem/vdi.c',
 		'src/tos/gem/aes.c',
 		'src/tos/gem/objc.c',
+		'src/tos/gem/screen.c',
 	]
 	gemrun_deps += gem_client_deps
 	gemrun_deps += cc.find_library('m', required: false)
@@ -156,12 +157,24 @@ gemdesk = executable('gemdesk',
 	'src/folder.c',
 	'src/alert.c',
 	'src/drag.c',
+	'src/control.c',
 	protocol_sources,
 	link_with: [fs_lib, floppy_lib],
 	dependencies: [wlroots, wayland_server, xkbcommon, cairo, pangocairo,
 		pixman, libdrm, math],
+	c_args: [
+		'-DGEMDESK_DATADIR="@0@"'.format(get_option('prefix') / get_option('datadir') / 'gemdesk'),
+		'-DGEMDESK_SRCDATA="@0@"'.format(meson.current_source_dir() / 'data'),
+	],
 	install: true,
 )
+
+# The Control Panel and the CPX modules that come with it, built from
+# atari/ by atari/build.sh (a 68000 cross compiler) and checked in.
+install_data('data/atari/CONTROL.PRG',
+	install_dir: get_option('datadir') / 'gemdesk' / 'atari')
+install_data('data/atari/cpx/CLOCK.CPX', 'data/atari/cpx/DESKTOP.CPX',
+	install_dir: get_option('datadir') / 'gemdesk' / 'atari' / 'cpx')
 
 install_data('data/gemdesk.desktop',
 	install_dir: get_option('datadir') / 'wayland-sessions')
@@ -171,12 +184,6 @@ install_data('data/gemdesk-session', install_dir: get_option('bindir'),
 test_fs = executable('test_fs', 'tests/test_fs.c', link_with: fs_lib,
 	include_directories: include_directories('src'))
 test('fs', test_fs)
-
-if have_gem
-	test('gem', find_program('tests/tos/run-gem-test.sh'),
-		args: [gemdesk, meson.current_build_dir() / 'gemrun'],
-		depends: gemdesk, timeout: 60)
-endif
 
 # Development helper for driving the pointer in tests and screenshots.
 wayland_client = dependency('wayland-client', required: false)
@@ -191,6 +198,23 @@ if wayland_client.found()
 			output: '@BASENAME@-protocol.c',
 			command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'])
 	endforeach
-	executable('gem-pointer', 'tools/gem-pointer.c', vptr_src,
+	gem_pointer = executable('gem-pointer', 'tools/gem-pointer.c', vptr_src,
 		dependencies: [wayland_client, xkbcommon])
+endif
+
+if have_gem
+	gem_test_args = [gemdesk, meson.current_build_dir() / 'gemrun']
+	gem_test_deps = [gemdesk]
+	if wayland_client.found()
+		gem_test_args += gem_pointer
+		gem_test_deps += gem_pointer
+	endif
+	test('gem', find_program('tests/tos/run-gem-test.sh'),
+		args: gem_test_args, depends: gem_test_deps, timeout: 90)
+endif
+if have_gem and wayland_client.found()
+	test('control', find_program('tests/run-control-test.sh'),
+		args: [gemdesk, meson.current_build_dir() / 'gemrun', gem_pointer,
+			meson.current_source_dir() / 'data'],
+		depends: [gemdesk, gem_pointer], timeout: 60)
 endif

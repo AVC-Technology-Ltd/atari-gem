@@ -10,6 +10,11 @@
  *   AUTO    draw, then quit after a moment, printing GEM TEST OK
  *   DIALOG  open the dialog straight away
  *   ALERT   show the alert straight away
+ *   EMBED   check rsrc_gaddr finds a tree built into the program (through
+ *           ap_ptree, as programs without a resource file do), and that a
+ *           USERDEF object in it is drawn by its routine, and quit
+ *   FSEL    show the file selector straight away, print what was chosen
+ *           and quit
  */
 #include "osbind.h"
 #include "gembind.h"
@@ -369,6 +374,31 @@ static void key(short k)
 	redraw_all();
 }
 
+/* The drawing routine of a USERDEF object: the AES calls it with a
+ * PARMBLK, and it draws with the VDI, clipped as the PARMBLK says. */
+static short user_calls, user_seen_obj, user_seen_x, user_seen_w;
+static long user_seen_parm;
+static short user_draw(PARMBLK *pb)
+{
+	user_calls++;
+	user_seen_obj = pb->pb_obj;
+	user_seen_x = pb->pb_x;
+	user_seen_w = pb->pb_w;
+	user_seen_parm = pb->pb_parm;
+	short clip[4] = {pb->pb_xc, pb->pb_yc, pb->pb_xc + pb->pb_wc - 1, pb->pb_yc + pb->pb_hc - 1};
+	vs_clip(vh, 1, clip);
+	short xy[4] = {pb->pb_x, pb->pb_y, pb->pb_x + pb->pb_w - 1, pb->pb_y + pb->pb_h - 1};
+	vsf_interior(vh, 1);
+	vsf_color(vh, 2);
+	vr_recfl(vh, xy);
+	vst_color(vh, 0);
+	vswr_mode(vh, 2);
+	v_gtext(vh, pb->pb_x + 8, pb->pb_y + 26, "Drawn by the program");
+	vswr_mode(vh, 1);
+	vs_clip(vh, 0, clip);
+	return 0;
+}
+
 int main(void)
 {
 	if (appl_init() < 0) {
@@ -381,6 +411,62 @@ int main(void)
 		work_in[i] = 1;
 	work_in[10] = 2;
 	v_opnvwk(work_in, &vh, work_out);
+	if (has_word("EMBED")) {
+		/* a box holding an object the program draws itself (G_USERDEF) */
+		static USERBLK ub = {user_draw, 0x1234L};
+		static OBJECT tree[2] = {
+			{-1, 1, 1, 0x14, 0x00, 0, 0x1100L, 0, 0, 200, 80},
+			{0, -1, -1, 0x18, 0x20, 0, (long)&ub, 20, 20, 160, 40},
+		};
+		static OBJECT *table[1] = {tree};
+		long got = 0;          /* a long: rsrc_gaddr stores through a long * */
+		global[5] = (short)((long)table >> 16);   /* ap_ptree */
+		global[6] = (short)(long)table;
+		rsrc_gaddr(R_TREE, 0, &got);
+		short ok = got == (long)tree;
+		Cconws(ok ? "EMBED OK\r\n" : "EMBED FAILED\r\n");
+
+		short wx, wy, ww, wh, x, y, w, h;
+		wind_get(0, WF_WORKXYWH, &wx, &wy, &ww, &wh);
+		short win = wind_create(0x0B, wx, wy, ww, wh);
+		wind_open(win, wx + 40, wy + 40, 320, 160);
+		wind_get(win, WF_WORKXYWH, &x, &y, &w, &h);
+		tree[0].ob_x = x;
+		tree[0].ob_y = y;
+		objc_draw(tree, 0, 8, x, y, w, h);
+		short user_ok = user_calls > 0 && user_seen_obj == 1 && user_seen_parm == 0x1234L &&
+			user_seen_x == x + 20 && user_seen_w == 160;
+		Cconws(user_ok ? "USERDEF OK\r\n" : "USERDEF FAILED\r\n");
+
+		/* form_keybd: a letter is left for objc_edit, Tab moves on, and
+		 * Return picks the default button */
+		static char t1[8] = "", t2[8] = "";
+		static TEDINFO ted[2] = {
+			{t1, "____", "9999", 3, 0, 0, 0x1180, 0, 0, 5, 5},
+			{t2, "____", "9999", 3, 0, 0, 0x1180, 0, 0, 5, 5},
+		};
+		static OBJECT form[4] = {
+			{-1, 1, 3, 0x14, 0x00, 0, 0x1100L, 0, 0, 200, 80},
+			{2, -1, -1, 0x1D, 0x08, 0, (long)&ted[0], 8, 8, 64, 16},
+			{3, -1, -1, 0x1D, 0x08, 0, (long)&ted[1], 8, 32, 64, 16},
+			{0, -1, -1, 0x1A, 0x27, 0, (long)"OK", 100, 50, 64, 20},
+		};
+		short nx, k, go;
+		short kb_ok = 1;
+		go = form_keybd(form, 1, 1, 0x0231, &nx, &k);      /* '1' */
+		kb_ok &= go == 1 && nx == 1 && k == 0x0231;
+		go = form_keybd(form, 1, 1, 0x0F09, &nx, &k);      /* Tab */
+		kb_ok &= go == 1 && nx == 2 && k == 0;
+		go = form_keybd(form, 2, 2, 0x1C0D, &nx, &k);      /* Return */
+		kb_ok &= go == 0 && nx == 3 && k == 0;
+		Cconws(kb_ok ? "KEYBD OK\r\n" : "KEYBD FAILED\r\n");
+		ok &= kb_ok;
+		wind_close(win);
+		wind_delete(win);
+		v_clsvwk(vh);
+		appl_exit();
+		return ok && user_ok ? 0 : 1;
+	}
 	if (!rsrc_load("GEMTEST.RSC")) {
 		form_alert(1, "[3][Cannot find GEMTEST.RSC.][ Quit ]");
 		appl_exit();
@@ -393,6 +479,17 @@ int main(void)
 	new_window();
 
 	short autotest = has_word("AUTO");
+	if (has_word("FSEL")) {
+		static char path[128] = "*.PRG", file[16] = "";
+		short button = 0;
+		fsel_exinput(path, file, &button, "Pick a program");
+		Cconws("FSEL ");
+		Cconws(path);
+		Cconws(" ");
+		Cconws(file);
+		Cconws(button ? " OK\r\n" : " CANCEL\r\n");
+		quit = 1;
+	}
 	if (has_word("DIALOG"))
 		do_dialog();
 	if (has_word("ALERT"))

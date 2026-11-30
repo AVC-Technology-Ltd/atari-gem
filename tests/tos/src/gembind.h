@@ -18,6 +18,19 @@ typedef struct {
 } OBJECT;
 
 typedef struct {
+	OBJECT *pb_tree;
+	short pb_obj, pb_prevstate, pb_currstate;
+	short pb_x, pb_y, pb_w, pb_h;
+	short pb_xc, pb_yc, pb_wc, pb_hc;
+	long pb_parm;
+} PARMBLK;
+
+typedef struct {
+	short (*ub_code)(PARMBLK *pb);
+	long ub_parm;
+} USERBLK;
+
+typedef struct {
 	char *te_ptext, *te_ptmplt, *te_pvalid;
 	short te_font, te_junk1, te_just, te_color, te_junk2, te_thickness;
 	short te_txtlen, te_tmplen;
@@ -92,6 +105,15 @@ static short form_dial(short op, short x, short y, short w, short h)
 }
 static short form_alert(short def, const char *s)
 { int_in[0] = def; addr_in[0] = (long)s; return aes(52, 1, 1, 1, 0); }
+static short form_keybd(OBJECT *t, short obj, short next, short key,
+	short *onext, short *okey)
+{
+	addr_in[0] = (long)t;
+	int_in[0] = obj; int_in[1] = key; int_in[2] = next;
+	aes(55, 3, 3, 1, 0);
+	*onext = int_out[1]; *okey = int_out[2];
+	return int_out[0];
+}
 static short form_center(OBJECT *t, short *x, short *y, short *w, short *h)
 {
 	addr_in[0] = (long)t;
@@ -147,6 +169,13 @@ static short wind_calc(short type, short kind, short x, short y, short w,
 	return int_out[0];
 }
 static short wind_update(short mode) { int_in[0] = mode; return aes(107, 1, 1, 0, 0); }
+static short fsel_exinput(char *path, char *file, short *button, const char *title)
+{
+	addr_in[0] = (long)path; addr_in[1] = (long)file; addr_in[2] = (long)title;
+	aes(91, 0, 2, 3, 0);
+	*button = int_out[1];
+	return int_out[0];
+}
 static short rsrc_load(const char *name)
 { addr_in[0] = (long)name; return aes(110, 0, 1, 1, 0); }
 static short rsrc_free(void) { return aes(111, 0, 1, 0, 0); }

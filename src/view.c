@@ -7,6 +7,7 @@
  * alert windows share one frame, stacking order and focus model.
  */
 #define _GNU_SOURCE
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -431,8 +432,10 @@ static void set_fullscreen(struct gwin *win, bool on)
 	gwin_redraw_frame(win);
 }
 
-void gwin_close(struct gwin *win)
+void gwin_close(struct gwin *win, const char *why)
 {
+	/* Logged, so a window closing unasked for can be traced. */
+	fprintf(stderr, "gemdesk: closing \"%s\" (%s)\n", win->title, why);
 	if (win->type == GWIN_CLIENT) {
 		if (win->xdg)
 			wlr_xdg_toplevel_send_close(win->xdg);
@@ -649,6 +652,7 @@ static void client_destroy(struct wl_listener *l, void *data)
 {
 	(void)data;
 	struct gwin *win = wl_container_of(l, win, destroy);
+	fprintf(stderr, "gemdesk: window \"%s\" has gone\n", win->title);
 	wl_list_remove(&win->map.link);
 	wl_list_remove(&win->unmap.link);
 	wl_list_remove(&win->commit.link);

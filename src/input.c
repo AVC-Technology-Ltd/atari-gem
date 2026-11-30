@@ -81,7 +81,7 @@ static bool compositor_key(struct server *s, xkb_keysym_t sym, uint32_t mods)
 	}
 	if (alt && sym == XKB_KEY_F4) {
 		if (s->focused)
-			gwin_close(s->focused);
+			gwin_close(s->focused, "Alt+F4");
 		return true;
 	}
 	if (alt && sym == XKB_KEY_F10) {
@@ -376,7 +376,7 @@ static void end_grab(struct server *s, double x, double y)
 			else if (win->type == GWIN_FOLDER)
 				folder_go_up(win);
 			else
-				gwin_close(win);
+				gwin_close(win, "its close box");
 		}
 		break;
 	default:

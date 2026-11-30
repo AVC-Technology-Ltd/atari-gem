@@ -296,6 +296,15 @@ static int32_t fopen_call(uint32_t name, int mode, bool create)
 	return h;
 }
 
+/* A transfer cut short at the end of RAM, rather than refused. */
+static uint32_t clamp_to_ram(uint32_t buf, uint32_t count)
+{
+	buf &= 0xFFFFFF;
+	if (buf >= M.ram_size)
+		return count;          /* mem_ptr decides */
+	return count > M.ram_size - buf ? M.ram_size - buf : count;
+}
+
 static int32_t fread_call(int16_t h, uint32_t count, uint32_t buf)
 {
 	struct handle *hd = get_handle(h);
@@ -304,6 +313,16 @@ static int32_t fread_call(int16_t h, uint32_t count, uint32_t buf)
 	if (hd->kind == H_CON && hd->fd == 0)
 		return read_console(buf, count);
 	if (hd->kind != H_FILE)
+		return 0;
+	/* Programs ask for more than there is to read the whole file in one
+	 * go (Fread(h, $FFFFFF, buf)): TOS reads what is left. So read no
+	 * more than is left, nor past the end of memory. */
+	struct stat st;
+	off_t at = lseek(hd->fd, 0, SEEK_CUR);
+	if (fstat(hd->fd, &st) == 0 && S_ISREG(st.st_mode) && at >= 0)
+		count = st.st_size - at < (off_t)count ? (uint32_t)(st.st_size > at ? st.st_size - at : 0) : count;
+	count = clamp_to_ram(buf, count);
+	if (!count)
 		return 0;
 	uint8_t *p = mem_ptr(buf, count);
 	if (!p)
@@ -317,6 +336,9 @@ static int32_t fwrite_call(int16_t h, uint32_t count, uint32_t buf)
 	struct handle *hd = get_handle(h);
 	if (!hd)
 		return EIHNDL;
+	count = clamp_to_ram(buf, count);
+	if (!count)
+		return 0;
 	uint8_t *p = mem_ptr(buf, count);
 	if (!p)
 		return E_RANGE;
@@ -472,26 +494,53 @@ static struct parent {
 static int depth;
 static uint32_t cur_dta;
 
-static uint32_t make_env(uint32_t owner)
+/* A copy of the parent's environment, as TOS gives a child when Pexec
+ * gets none, or a minimal one (PATH= and the end). */
+static uint32_t make_env(uint32_t parent)
 {
-	/* A minimal environment: PATH= and the end. */
-	static const char env[] = "PATH=C:\\\0\0";
-	uint32_t a = mem_alloc(sizeof(env), owner);
+	static const char def[] = "PATH=C:\\\0\0";
+	uint32_t from = parent ? mem_r32(parent + BP_ENV) : 0;
+	uint32_t len = 0;
+	if (from && mem_ptr(from, 2)) {
+		while (len < 8192 && mem_ptr(from + len, 2) &&
+				(mem_r8(from + len) || mem_r8(from + len + 1)))
+			len++;
+		len += 2;
+		if (len > 8192)
+			from = 0;
+	} else {
+		from = 0;
+	}
+	uint32_t size = from ? len : (uint32_t)sizeof(def);
+	uint32_t a = mem_alloc(size, 0);
 	if (a)
-		for (uint32_t i = 0; i < sizeof(env); i++)
-			mem_w8(a + i, (uint8_t)env[i]);
+		for (uint32_t i = 0; i < size; i++)
+			mem_w8(a + i, from ? mem_r8(from + i) : (uint8_t)def[i]);
 	return a;
 }
 
 static uint32_t create_basepage(const char *cmdline, uint32_t env, uint32_t parent)
 {
+	/* The environment first: the basepage then takes all the memory left
+	 * (and before, it left none for this, so programs got no p_env). */
+	bool own_env = !env;
+	if (own_env)
+		env = make_env(parent);
 	uint32_t size = mem_largest();
-	if (size < 0x1000)
+	if (size < 0x1000) {
+		if (own_env && env)
+			mem_free_block(env);
 		return 0;
+	}
 	uint32_t bp = mem_alloc(size, 0);
-	if (!bp)
+	if (!bp) {
+		if (own_env && env)
+			mem_free_block(env);
 		return 0;
+	}
 	blocks[find_block(bp)].owner = bp;
+	if (own_env && env && find_block(env) >= 0)
+		blocks[find_block(env)].owner = bp;
 	uint8_t *p = mem_ptr(bp, BP_SIZE);
 	memset(p, 0, BP_SIZE);
 	mem_w32(bp + BP_LOWTPA, bp);
@@ -501,7 +550,7 @@ static uint32_t create_basepage(const char *cmdline, uint32_t env, uint32_t pare
 	mem_w32(bp + BP_BBASE, bp + BP_SIZE);
 	mem_w32(bp + BP_DTA, bp + BP_CMDLIN);
 	mem_w32(bp + BP_PARENT, parent);
-	mem_w32(bp + BP_ENV, env ? env : make_env(bp));
+	mem_w32(bp + BP_ENV, env);
 	mem_w8(bp + BP_DEFDRV, (uint8_t)drive_default());
 	size_t n = cmdline ? strlen(cmdline) : 0;
 	if (n > 125) {
@@ -775,11 +824,27 @@ static const char *gemdos_name(int fn)
 	return "?";
 }
 
+static int32_t gemdos_do(void);
+
+/* With -t, each call with its argument words and what it gave back, so a
+ * program's own reckoning (buffer sizes and so on) can be followed. */
 int32_t gemdos_call(void)
 {
 	int fn = arg_w(0);
-	if (M.trace)
-		tos_log("GEMDOS $%02X %s", fn, gemdos_name(fn));
+	if (!M.trace)
+		return gemdos_do();
+	char args[64] = "";
+	for (int i = 1; i <= 6; i++)
+		snprintf(args + strlen(args), sizeof(args) - strlen(args), " %04X", arg_w(2 * i));
+	tos_log("GEMDOS $%02X %s:%s", fn, gemdos_name(fn), args);
+	int32_t r = gemdos_do();
+	tos_log("  -> $%08X (%d)", (uint32_t)r, r);
+	return r;
+}
+
+static int32_t gemdos_do(void)
+{
+	int fn = arg_w(0);
 	char buf[PATH_MAX];
 
 	switch (fn) {
@@ -896,6 +961,9 @@ int32_t gemdos_call(void)
 	case 0x4F: return fsnext(cur_dta);
 	case 0x56: return frename_call(arg_l(4), arg_l(8));
 	case 0x57: return fdatime_call(arg_l(2), (int16_t)arg_w(6), (int16_t)arg_w(8));
+	case 0x33: /* not in TOS; programs probe for MiNT and MagiC calls */
+	case 0x7F:
+		return EINVFN;
 	default:
 		tos_log("GEMDOS function $%02X is not supported yet", fn);
 		return EINVFN;

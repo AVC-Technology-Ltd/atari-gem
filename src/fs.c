@@ -28,6 +28,8 @@ static const struct { const char *ext; enum fs_kind kind; } ext_kinds[] = {
 	/* Atari ST programs, run by gemrun */
 	{"prg", KIND_APP}, {"tos", KIND_APP}, {"ttp", KIND_APP},
 	{"app", KIND_APP}, {"gtp", KIND_APP},
+	/* Control Panel modules, opened in the Control Panel */
+	{"cpx", KIND_APP},
 	{"st", KIND_FLOPPY}, {"msa", KIND_FLOPPY}, {"dim", KIND_FLOPPY},
 	{"png", KIND_IMAGE}, {"jpg", KIND_IMAGE}, {"jpeg", KIND_IMAGE},
 	{"gif", KIND_IMAGE}, {"bmp", KIND_IMAGE}, {"svg", KIND_IMAGE},

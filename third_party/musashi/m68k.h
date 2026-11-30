@@ -358,6 +358,8 @@ void m68k_pulse_halt(void);
 
 /* Trigger a bus error exception */
 void m68k_pulse_bus_error(void);
+/* gemrun addition: bus error for an access to `address` (see m68kcpu.c) */
+void m68k_pulse_bus_error_at(unsigned int address, int write);
 
 
 /* Context switching to allow multiple CPUs */

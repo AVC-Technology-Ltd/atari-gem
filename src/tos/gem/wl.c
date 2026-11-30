@@ -103,6 +103,30 @@ void gem_post_msg(int type, int handle, int x, int y, int w, int h)
 	gem_post(&e);
 }
 
+/* Set the program's pending input aside while gemrun asks something of
+ * its own (the stuck and crash alerts), so that keys meant for the program
+ * do not answer it, and give it back afterwards. */
+static struct gem_ev stash[QLEN];
+static int nstash;
+
+void gem_queue_stash(void)
+{
+	nstash = 0;
+	while (qlen) {
+		stash[nstash++] = queue[qhead];
+		qhead = (qhead + 1) % QLEN;
+		qlen--;
+	}
+}
+
+void gem_queue_unstash(void)
+{
+	qhead = qlen = 0;
+	for (int i = 0; i < nstash; i++)
+		queue[qlen++] = stash[i];
+	nstash = 0;
+}
+
 bool gem_peek(enum gem_ev_type type, struct gem_ev *out, bool remove)
 {
 	for (int i = 0; i < qlen; i++) {
@@ -509,7 +533,9 @@ static void top_close(void *data, struct xdg_toplevel *t)
 {
 	(void)t;
 	struct gwindow *w = data;
-	if (w->dialog)
+	if (w->console)
+		screen_window_closed();
+	else if (w->dialog)
 		dialog_close_asked = true;
 	else
 		gem_post_msg(WM_CLOSED, w->handle, 0, 0, 0, 0);
@@ -623,7 +649,7 @@ static void fix_size(struct gwindow *w)
 
 void wl_window_map(struct gwindow *w)
 {
-	if (!connected || w->surface)
+	if (!connected || w->surface || screen_absorbs(w))
 		return;
 	w->surface = wl_compositor_create_surface(compositor);
 	w->xdg_surface = xdg_wm_base_get_xdg_surface(wm_base, w->surface);
@@ -631,8 +657,16 @@ void wl_window_map(struct gwindow *w)
 	w->toplevel = xdg_surface_get_toplevel(w->xdg_surface);
 	xdg_toplevel_add_listener(w->toplevel, &top_listener, w);
 	xdg_toplevel_set_app_id(w->toplevel, "gemrun");
-	if (w->dialog) {
-		struct gwindow *parent = top_window();
+	if (w->dialog && !w->console) {
+		struct gwindow *parent = NULL;
+		for (int i = 0; i < MAX_WINDOWS && !parent; i++)
+			if (gem_windows[i].used && gem_windows[i].activated &&
+					gem_windows[i].toplevel && &gem_windows[i] != w)
+				parent = &gem_windows[i];
+		if (!parent)
+			parent = top_window();
+		if (!parent || !parent->toplevel)
+			parent = screen_window();
 		if (parent && parent->toplevel)
 			xdg_toplevel_set_parent(w->toplevel, parent->toplevel);
 	}
@@ -686,8 +720,18 @@ static struct wl_surface *pointer_surface;
 static uint32_t last_press_ms;
 static int last_press_x, last_press_y;
 
+static double ptr_sx, ptr_sy;
+static uint32_t enter_serial;
+
 static void set_cursor(uint32_t serial)
 {
+	/* A program that draws its own mouse pointer on the ST screen gets
+	 * no second one on top. */
+	struct gwindow *w = window_for_surface(pointer_surface);
+	if (w && w->console && screen_hides_cursor()) {
+		wl_pointer_set_cursor(pointer, serial, NULL, 0, 0);
+		return;
+	}
 	if (!cursor_theme)
 		return;
 	struct wl_cursor *c = wl_cursor_theme_get_cursor(cursor_theme, "left_ptr");
@@ -703,13 +747,27 @@ static void set_cursor(uint32_t serial)
 		(int32_t)img->hotspot_x, (int32_t)img->hotspot_y);
 }
 
-static double ptr_sx, ptr_sy;
+bool wl_pointer_in(const struct gwindow *w, double *x, double *y)
+{
+	if (!w || !w->surface || pointer_surface != w->surface)
+		return false;
+	*x = ptr_sx;
+	*y = ptr_sy;
+	return true;
+}
+
+void wl_cursor_update(void)
+{
+	if (pointer && pointer_surface)
+		set_cursor(enter_serial);
+}
 
 static void ptr_enter(void *d, struct wl_pointer *p, uint32_t serial,
 	struct wl_surface *s, wl_fixed_t x, wl_fixed_t y)
 {
 	(void)d; (void)p;
 	pointer_surface = s;
+	enter_serial = serial;
 	ptr_sx = wl_fixed_to_double(x);
 	ptr_sy = wl_fixed_to_double(y);
 	struct gwindow *w = window_for_surface(s);
@@ -778,14 +836,21 @@ static void ptr_button(void *d, struct wl_pointer *p, uint32_t serial,
 	gem_post(&e);
 }
 
+bool gem_wheel_wanted;
+
 static void ptr_axis(void *d, struct wl_pointer *p, uint32_t time,
 	uint32_t axis, wl_fixed_t value)
 {
 	(void)d; (void)p; (void)time;
 	struct gwindow *w = window_for_surface(pointer_surface);
+	double v = wl_fixed_to_double(value);
+	if (w && w->dialog && gem_wheel_wanted && axis == WL_POINTER_AXIS_VERTICAL_SCROLL) {
+		struct gem_ev e = {.type = GEV_WHEEL, .clicks = v < 0 ? -1 : 1};
+		gem_post(&e);
+		return;
+	}
 	if (!w || w->dialog)
 		return;
-	double v = wl_fixed_to_double(value);
 	if (axis == WL_POINTER_AXIS_VERTICAL_SCROLL && (w->kind & (W_VSLIDE | W_UPARROW | W_DNARROW)))
 		gem_post_msg(WM_ARROWED, w->handle, v < 0 ? 2 : 3, 0, 0, 0);
 	else if (axis == WL_POINTER_AXIS_HORIZONTAL_SCROLL && (w->kind & (W_HSLIDE | W_LFARROW | W_RTARROW)))

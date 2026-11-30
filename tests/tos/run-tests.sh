@@ -28,6 +28,9 @@ expect "hello" 0 $code "$out" "Hello, Atari world!"
 out=$("$GEMRUN" "$WORK/CRASH.TOS" </dev/null 2>&1); code=$?
 expect "crash gives 5 bombs" 251 $code "$out" "5 bombs (division by zero)"
 
+out=$(echo q | "$GEMRUN" "$HERE/SCRTEST.PRG" J 2>&1); code=$?
+expect "a jump to no memory is a bus error" 254 $code "$out" "2 bombs (bus error) at \$9000F6"
+
 out=$(echo "World" | "$GEMRUN" "$WORK/GREET.TOS" 2>&1); code=$?
 expect "keyboard input" 5 $code "$out" "Hello, World!"
 
@@ -63,6 +66,21 @@ if [ -x "$GEMDISK" ]; then
 	expect "sample disk DEMO.MSA" 0 $code "$out" "Hello, Atari world!"
 	out=$("$GEMRUN" "$WORK/DEMO.MSA" </dev/null 2>&1); code=$?
 	expect "a disk with several programs lists them" 2 $code "$out" "GEMTEST.PRG"
+
+	# Sectors: a program reads and writes the boot sector directly, on an
+	# image gemrun opened (-a) and on one whose files are elsewhere (-r).
+	cp "$HERE/DEMO.MSA" "$WORK/RAW.MSA"
+	out=$(echo q | "$GEMRUN" -a "$WORK/RAW.MSA" "$HERE/SCRTEST.PRG" W 2>&1); code=$?
+	expect "Floprd and Getbpb on a floppy image" 0 $code "$out" "711 clusters"
+	out=$(echo q | "$GEMRUN" -a "$WORK/RAW.MSA" "$HERE/SCRTEST.PRG" 2>&1); code=$?
+	expect "a sector written with Flopwr is kept" 0 $code "$out" "OEM name GEMDES"
+	cp "$HERE/DEMO.MSA" "$WORK/RAW2.MSA"
+	mkdir "$WORK/raw2"
+	"$GEMDISK" extract "$WORK/RAW2.MSA" "$WORK/raw2" >/dev/null
+	cp "$HERE/SCRTEST.PRG" "$WORK/raw2/"
+	out=$(echo q | "$GEMRUN" -d "A=$WORK/raw2" -r "A=$WORK/RAW2.MSA" 'A:\SCRTEST.PRG' W 2>&1)
+	out=$(echo q | "$GEMRUN" -a "$WORK/RAW2.MSA" "$HERE/SCRTEST.PRG" 2>&1); code=$?
+	expect "sectors written with -r go into the image" 0 $code "$out" "OEM name GEMDES"
 
 	chmod 444 "$WORK/TEST.MSA"
 	out=$("$GEMRUN" "$WORK/TEST.MSA" again </dev/null 2>&1); code=$?

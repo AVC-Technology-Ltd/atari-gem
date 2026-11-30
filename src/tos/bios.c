@@ -81,7 +81,13 @@ int32_t bios_call(void)
 			con_out(c);
 		return -1;
 	}
-	case 4: return EDRVNR;                     /* Rwabs: no raw disks */
+	case 4: {                                  /* Rwabs */
+		uint16_t flag = arg_w(2);
+		uint32_t rec = arg_w(10);
+		if (rec == 0xFFFF)
+			rec = arg_l(14);           /* lrecno, for big partitions */
+		return disk_rw(arg_w(12), flag & 1, arg_l(4), rec, arg_w(8));
+	}
 	case 5: {                                  /* Setexc */
 		uint16_t v = arg_w(2);
 		uint32_t addr = arg_l(4);
@@ -91,11 +97,11 @@ int32_t bios_call(void)
 		return (int32_t)old;
 	}
 	case 6: return 20;                         /* Tickcal: 50 Hz */
-	case 7: return 0;                          /* Getbpb */
+	case 7: return (int32_t)disk_bpb(arg_w(2)); /* Getbpb */
 	case 8: return -1;                         /* Bcostat */
 	case 9: return 0;                          /* Mediach */
 	case 10: return (int32_t)drive_bits();     /* Drvmap */
-	case 11: return 0;                         /* Kbshift */
+	case 11: return screen_shift_state();      /* Kbshift */
 	default:
 		tos_log("BIOS function %d is not supported yet", fn);
 		return EINVFN;
@@ -117,12 +123,79 @@ int32_t xbios_call(void)
 		tos_log("XBIOS %d", fn);
 	tables_init();
 	switch (fn) {
-	case 2: case 3: return (int32_t)M.screen;  /* Physbase, Logbase */
-	case 4: return 2;                          /* Getrez: ST high */
-	case 5: return 0;                          /* Setscreen */
-	case 6: return 0;                          /* Setpalette */
-	case 7: return 0x777;                      /* Setcolor */
-	case 8: case 9: case 10: case 19: return EDRVNR; /* floppies */
+	case 2: return (int32_t)M.phys;            /* Physbase */
+	case 3: return (int32_t)mem_r32(0x44E);    /* Logbase */
+	case 4: return M.rez;                      /* Getrez */
+	case 5: {                                  /* Setscreen */
+		uint32_t log = arg_l(2), phys = arg_l(6);
+		if (log != 0xFFFFFFFFu && (int32_t)log > 0)
+			mem_w32(0x44E, log & 0xFFFFFF);
+		if (phys != 0xFFFFFFFFu && (int32_t)phys > 0) {
+			M.phys = phys & 0xFFFFFE;
+			M.screen_dirty = true;
+		}
+		int16_t rez = (int16_t)arg_w(10);
+		if (rez >= 0)
+			screen_set_rez(rez);
+		return 0;
+	}
+	case 6: {                                  /* Setpalette */
+		uint32_t p = arg_l(2);
+		for (int i = 0; i < 16; i++)
+			M.palette[i] = mem_r16(p + 2u * (uint32_t)i) & 0xFFF;
+		M.screen_dirty = true;
+		return 0;
+	}
+	case 7: {                                  /* Setcolor */
+		int n = arg_w(2) & 15;
+		int16_t c = (int16_t)arg_w(4);
+		uint16_t old = M.palette[n];
+		if (c >= 0) {
+			M.palette[n] = (uint16_t)c & 0xFFF;
+			M.screen_dirty = true;
+		}
+		return old;
+	}
+	case 8: case 9: case 19: {                 /* Floprd, Flopwr, Flopver */
+		/* (buf, filler, dev, sector, track, side, count) */
+		int sides, tracks, spt;
+		int dev = arg_w(10), sec = arg_w(12), trk = arg_w(14), side = arg_w(16);
+		int count = arg_w(18);
+		if (dev > 1 || !disk_geometry(dev, &sides, &tracks, &spt))
+			return EDRVNR;
+		if (sec < 1 || sec + count - 1 > spt || trk >= tracks || side >= sides)
+			return -8;
+		uint32_t lsec = (uint32_t)((trk * sides + side) * spt + sec - 1);
+		if (fn == 19) {                    /* Flopver: all good */
+			uint8_t *p = mem_ptr(arg_l(2), 2);
+			if (p)
+				p[0] = p[1] = 0;
+			return 0;
+		}
+		return disk_rw(dev, fn == 9, arg_l(2), lsec, (uint32_t)count);
+	}
+	case 10: {                                 /* Flopfmt */
+		/* (buf, filler, dev, spt, track, side, interleave, magic, virgin) */
+		int sides, tracks, spt;
+		int dev = arg_w(10), want = arg_w(12), trk = arg_w(14), side = arg_w(16);
+		if (dev > 1 || !disk_geometry(dev, &sides, &tracks, &spt))
+			return EDRVNR;
+		if (arg_l(20) != 0x87654321u || want != spt || trk >= tracks || side >= sides)
+			return -8;
+		uint16_t virgin = arg_w(24);
+		return disk_fill(dev, (uint32_t)((trk * sides + side) * spt), (uint32_t)spt,
+			(uint8_t)(virgin >> 8));
+	}
+	case 0: {                                  /* Initmous */
+		/* (type, params, vector): the IKBD mouse, relative or absolute
+		 * (both are sent as relative moves); 0 turns it off */
+		uint32_t vec = arg_l(8);
+		if (arg_w(2) == 0)
+			mem_w32(0x0E80, RTS_ADDR);
+		else if (vec)
+			mem_w32(0x0E80, vec);
+		return 0;
+	}
 	case 11: case 13: case 26: return 0;       /* MFP interrupts */
 	case 12: return 0;                         /* Midiws */
 	case 14: return (int32_t)(IOREC_AREA + (arg_w(2) == 1 ? 14 : 0)); /* Iorec */
@@ -143,7 +216,9 @@ int32_t xbios_call(void)
 	case 35: return 0;                         /* Kbrate */
 	case 37:                                   /* Vsync: wait a frame */
 		con_flush();
+		gem_idle();
 		usleep(14000);
+		machine_yield();   /* the VBL interrupt comes next */
 		return 0;
 	case 38: {                                 /* Supexec */
 		/* Call the routine in supervisor mode; its RTS lands on a stub

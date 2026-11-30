@@ -62,7 +62,9 @@ static struct ws {
 	int line_type, line_width, line_color, line_beg, line_end;
 	uint16_t udsty;
 	int mark_type, mark_h, mark_color;
-	int text_color, cell_h, effects, rotation, halign, valign, font;
+	int text_color, cell_h, effects, rotation, halign, valign, font, points;
+	double em;          /* GDOS fonts: the size in pixels */
+	bool fonts_loaded;
 	int fill_int, fill_style, fill_color, fill_perim;
 	uint16_t udpat[16];
 	int wrmode;
@@ -106,6 +108,8 @@ static void ws_defaults(struct ws *w)
 	w->text_color = 1;
 	w->cell_h = 16;
 	w->font = 1;
+	w->points = 10;
+	w->em = 10 * 1.6;
 	w->fill_int = 0;
 	w->fill_style = 1;
 	w->fill_color = 1;
@@ -175,6 +179,8 @@ void draw_to_targets(struct grect area, const struct grect *clip,
 		return;
 	struct gwindow *t[MAX_WINDOWS];
 	int n = pick_targets(a, t);
+	if (n == 0 && M.trace)
+		tos_log("  drawing at %d,%d %dx%d lands in no window", a.x, a.y, a.w, a.h);
 	for (int i = 0; i < n; i++) {
 		struct grect r = target_rect(t[i]);
 		struct grect vis;
@@ -606,20 +612,261 @@ static void box_from_pts(struct shape *s, int x1, int y1, int x2, int y2)
 
 /* ---- text ---- */
 
+/*
+ * Fonts. Font 1 is the system font: monospaced, on the cell grid the AES
+ * uses. vst_load_fonts adds the GDOS faces below, which are proportional
+ * and come in any size: they are drawn with whatever fontconfig gives
+ * for the family, with real bold and italic faces.
+ */
+static const struct gdos_font {
+	int id;
+	const char *name;    /* as vqt_name gives it */
+	const char *family;  /* for fontconfig */
+} gdos_fonts[] = {
+	{1, "System", NULL},
+	{2, "Swiss", "sans-serif"},
+	{14, "Dutch", "serif"},
+	{15, "Typewriter", "monospace"},
+};
+#define NFONTS ((int)(sizeof(gdos_fonts) / sizeof(gdos_fonts[0])))
+#define PX_PER_PT 1.6   /* 10 point is the 16 pixel system font */
+
+static const struct gdos_font *font_by_id(int id)
+{
+	for (int i = 0; i < NFONTS; i++)
+		if (gdos_fonts[i].id == id)
+			return &gdos_fonts[i];
+	return &gdos_fonts[0];
+}
+
+static struct { cairo_scaled_font_t *sf; int id, em64, style; } gcache[16];
+static int gcache_next;
+
+static cairo_scaled_font_t *gdos_scaled(int id, double em, int effects)
+{
+	int em64 = (int)lround(em * 64), style = effects & 5; /* bold, italic */
+	for (int i = 0; i < 16; i++)
+		if (gcache[i].sf && gcache[i].id == id && gcache[i].em64 == em64 &&
+				gcache[i].style == style)
+			return gcache[i].sf;
+	int slot = gcache_next++ & 15;
+	if (gcache[slot].sf)
+		cairo_scaled_font_destroy(gcache[slot].sf);
+	cairo_font_face_t *face = cairo_toy_font_face_create(font_by_id(id)->family,
+		effects & 4 ? CAIRO_FONT_SLANT_ITALIC : CAIRO_FONT_SLANT_NORMAL,
+		effects & 1 ? CAIRO_FONT_WEIGHT_BOLD : CAIRO_FONT_WEIGHT_NORMAL);
+	cairo_matrix_t m, idm;
+	cairo_matrix_init_scale(&m, em64 / 64.0, em64 / 64.0);
+	cairo_matrix_init_identity(&idm);
+	cairo_font_options_t *o = cairo_font_options_create();
+	cairo_font_options_set_hint_style(o, CAIRO_HINT_STYLE_SLIGHT);
+	cairo_font_options_set_hint_metrics(o, CAIRO_HINT_METRICS_ON);
+	cairo_font_options_set_antialias(o, CAIRO_ANTIALIAS_GRAY);
+	gcache[slot].sf = cairo_scaled_font_create(face, &m, &idm, o);
+	gcache[slot].id = id;
+	gcache[slot].em64 = em64;
+	gcache[slot].style = style;
+	cairo_font_options_destroy(o);
+	cairo_font_face_destroy(face);
+	return gcache[slot].sf;
+}
+
+/* The lines a font is measured by, in pixels down from the top of a cell. */
+struct tmetrics {
+	int cell_h, base, half, maxw;
+	bool mono;
+	int cw;              /* the system font's cell width */
+	cairo_scaled_font_t *sf;
+};
+
+static void metrics_of(const struct ws *w, struct tmetrics *m)
+{
+	memset(m, 0, sizeof(*m));
+	if (w->font == 1) {
+		m->mono = true;
+		m->cell_h = w->cell_h;
+		m->base = baseline_of(w->cell_h);
+		m->cw = m->maxw = text_cell_w(w->cell_h);
+		m->half = m->base / 2;
+		m->sf = font_for(w->cell_h);
+		return;
+	}
+	m->sf = gdos_scaled(w->font, w->em, w->effects);
+	cairo_font_extents_t fe;
+	cairo_scaled_font_extents(m->sf, &fe);
+	m->base = (int)ceil(fe.ascent);
+	m->cell_h = m->base + (int)ceil(fe.descent);
+	m->maxw = (int)ceil(fe.max_x_advance);
+	cairo_text_extents_t te;
+	cairo_scaled_font_text_extents(m->sf, "x", &te);
+	m->half = m->base + (int)lround(te.y_bearing / 2);
+}
+
+static void char_utf8(uint8_t c, char *utf, size_t n)
+{
+	if (c >= 0x80)
+		snprintf(utf, n, "%s", atari_utf8[c - 0x80]);
+	else {
+		utf[0] = (char)c;
+		utf[1] = 0;
+	}
+}
+
+/* Glyph and advance of one Atari character in a proportional font. */
+static bool gdos_glyph(cairo_scaled_font_t *sf, uint8_t c, unsigned long *index,
+	double *adv)
+{
+	char utf[8];
+	char_utf8(c, utf, sizeof(utf));
+	cairo_glyph_t *g = NULL;
+	int ng = 0;
+	*adv = 0;
+	if (cairo_scaled_font_text_to_glyphs(sf, 0, 0, utf, -1, &g, &ng,
+			NULL, NULL, NULL) != CAIRO_STATUS_SUCCESS || ng < 1)
+		return false;
+	cairo_text_extents_t e;
+	cairo_scaled_font_glyph_extents(sf, g, 1, &e);
+	*index = g[0].index;
+	*adv = e.x_advance;
+	cairo_glyph_free(g);
+	return true;
+}
+
 struct textop {
-	int x, y;          /* top-left of the first cell */
+	int px, py;          /* the reference point */
+	double ox, oy;       /* top-left of the text from it, before rotation */
+	double w;
 	uint8_t s[256];
+	double xs[256];      /* where each character starts */
 	int n;
 };
+
+/*
+ * Lay out a string: each character's place, the width, and with v_justified
+ * the room spread over the gaps between words or characters.
+ */
+static void layout(struct textop *t, const struct tmetrics *m, int just_w,
+	int word_space, int char_space)
+{
+	double x = 0;
+	for (int i = 0; i < t->n; i++) {
+		t->xs[i] = x;
+		double adv = m->cw;
+		unsigned long gi;
+		if (!m->mono)
+			gdos_glyph(m->sf, t->s[i], &gi, &adv);
+		x += adv;
+	}
+	t->w = x;
+	if (just_w <= 0 || t->n < 2 || just_w == (int)x)
+		return;
+	int gaps = 0;
+	bool words = false;
+	if (word_space) {
+		for (int i = 0; i < t->n - 1; i++)
+			gaps += t->s[i] == ' ';
+		words = gaps > 0;
+	}
+	if (!words) {
+		if (!char_space && word_space)
+			return;
+		gaps = t->n - 1;
+	}
+	double extra = (just_w - x) / gaps, shift = 0;
+	for (int i = 0; i < t->n; i++) {
+		t->xs[i] += shift;
+		if (i < t->n - 1 && (!words || t->s[i] == ' '))
+			shift += extra;
+	}
+	t->w = just_w;
+}
+
+/* The point a vertical alignment line is at, from the top of a cell. */
+static int valign_dy(const struct tmetrics *m, int valign)
+{
+	switch (valign) {
+	case 1: return m->half;            /* half line */
+	case 2: return m->mono ? 1 : 0;    /* ascent line */
+	case 3: return m->cell_h - 1;      /* bottom */
+	case 4: return m->cell_h - (m->mono ? 2 : 1); /* descent */
+	case 5: return 0;                  /* top */
+	default: return m->base;           /* baseline */
+	}
+}
+
+static double rot_rad(int rotation)
+{
+	/* tenths of a degree, anticlockwise; y goes down on the screen */
+	return -(rotation % 3600) * M_PI / 1800.0;
+}
+
+static void show_glyphs_at(cairo_t *cr, const struct textop *t,
+	const struct tmetrics *m, double dx, double dy, bool path)
+{
+	cairo_glyph_t g[256];
+	int ng = 0;
+	for (int i = 0; i < t->n; i++) {
+		uint8_t c = t->s[i];
+		if (c <= ' ')
+			continue;
+		char utf[8];
+		char_utf8(c, utf, sizeof(utf));
+		cairo_glyph_t *gl = NULL;
+		int n = 0;
+		if (cairo_scaled_font_text_to_glyphs(m->sf, 0, 0, utf, -1, &gl, &n,
+				NULL, NULL, NULL) != CAIRO_STATUS_SUCCESS || n < 1)
+			continue;
+		double x = t->ox + t->xs[i] + dx;
+		if (m->mono) {
+			cairo_text_extents_t e;
+			cairo_scaled_font_glyph_extents(m->sf, gl, 1, &e);
+			x += (m->cw - e.x_advance) / 2;
+		}
+		g[ng].index = gl[0].index;
+		g[ng].x = x;
+		g[ng].y = t->oy + m->base + dy;
+		ng++;
+		cairo_glyph_free(gl);
+	}
+	cairo_set_scaled_font(cr, m->sf);
+	if (path)
+		cairo_glyph_path(cr, g, ng);
+	else
+		cairo_show_glyphs(cr, g, ng);
+}
+
+static void text_pass(cairo_t *cr, const struct textop *t,
+	const struct tmetrics *m, double dx, double dy, double r, double g, double b)
+{
+	int fx = cur->effects;
+	bool fake_bold = m->mono && (fx & 1);
+	cairo_set_source_rgb(cr, r, g, b);
+	if (fx & 16) { /* outlined: hollow letters */
+		show_glyphs_at(cr, t, m, dx, dy, true);
+		if (fake_bold)
+			show_glyphs_at(cr, t, m, dx + 1, dy, true);
+		cairo_set_line_width(cr, 1);
+		cairo_stroke(cr);
+		return;
+	}
+	show_glyphs_at(cr, t, m, dx, dy, false);
+	if (fake_bold)
+		show_glyphs_at(cr, t, m, dx + 1, dy, false);
+}
 
 static void draw_text(cairo_t *cr, void *data)
 {
 	struct textop *t = data;
-	int cw = text_cell_w(cur->cell_h);
+	struct tmetrics m;
+	metrics_of(cur, &m);
 	double r, g, b;
 	vdi_rgb(cur->text_color, &r, &g, &b);
+	cairo_save(cr);
+	cairo_set_antialias(cr, CAIRO_ANTIALIAS_GRAY);
+	cairo_translate(cr, t->px, t->py);
+	cairo_rotate(cr, rot_rad(cur->rotation));
 	if (cur->wrmode == 1) {
-		cairo_rectangle(cr, t->x, t->y, t->n * cw, cur->cell_h);
+		cairo_rectangle(cr, t->ox, t->oy, t->w, m.cell_h);
 		set_color(cr, 0);
 		cairo_fill(cr);
 	}
@@ -628,51 +875,133 @@ static void draw_text(cairo_t *cr, void *data)
 		g = (g + 1) / 2;
 		b = (b + 1) / 2;
 	}
-	cairo_save(cr);
 	if (cur->wrmode == 3) {
 		cairo_set_operator(cr, CAIRO_OPERATOR_DIFFERENCE);
 		r = g = b = 1;
 	}
-	if (cur->effects & 4) { /* italic */
-		cairo_matrix_t m = {1, 0, -0.2, 1, 0.2 * (t->y + cur->cell_h), 0};
-		cairo_transform(cr, &m);
+	if (m.mono && (cur->effects & 4)) { /* italic: slant the system font */
+		cairo_matrix_t sh = {1, 0, -0.2, 1, 0.2 * (t->oy + m.base), 0};
+		cairo_transform(cr, &sh);
 	}
-	text_draw(cr, t->x, t->y, t->s, t->n, cur->cell_h, r, g, b);
-	if (cur->effects & 1) /* bold */
-		text_draw(cr, t->x + 1, t->y, t->s, t->n, cur->cell_h, r, g, b);
-	cairo_restore(cr);
+	if (cur->effects & 32) { /* shadowed: a copy down and to the right */
+		double s = m.cell_h >= 24 ? 2 : 1;
+		double sr = r, sg = g, sb = b;
+		if (cur->wrmode != 3)
+			sr = (r + 1) / 2, sg = (g + 1) / 2, sb = (b + 1) / 2;
+		text_pass(cr, t, &m, s, s, sr, sg, sb);
+	}
+	text_pass(cr, t, &m, 0, 0, r, g, b);
 	if (cur->effects & 8) { /* underline */
+		double th = m.cell_h >= 24 ? floor(m.cell_h / 16.0) : 1;
 		cairo_set_source_rgb(cr, r, g, b);
-		cairo_rectangle(cr, t->x, t->y + baseline_of(cur->cell_h) + 1, t->n * cw, 1);
+		cairo_rectangle(cr, t->ox, t->oy + m.base + 1, t->w, th);
 		cairo_fill(cr);
 	}
+	cairo_restore(cr);
 }
 
-static void text_at(int x, int y, const uint8_t *s, int n)
+/* The box a rotated rectangle covers, from the reference point. */
+static struct grect rotated_box(int px, int py, double x, double y, double w,
+	double h, int rotation, int margin)
+{
+	double a = rot_rad(rotation), c = cos(a), s = sin(a);
+	double cx[4] = {x, x + w, x + w, x}, cy[4] = {y, y, y + h, y + h};
+	double x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+	for (int i = 0; i < 4; i++) {
+		double rx = cx[i] * c - cy[i] * s, ry = cx[i] * s + cy[i] * c;
+		x0 = fmin(x0, rx);
+		y0 = fmin(y0, ry);
+		x1 = fmax(x1, rx);
+		y1 = fmax(y1, ry);
+	}
+	return (struct grect){px + (int)floor(x0) - margin, py + (int)floor(y0) - margin,
+		(int)ceil(x1 - x0) + 2 * margin + 1, (int)ceil(y1 - y0) + 2 * margin + 1};
+}
+
+static void text_at(int x, int y, const uint8_t *s, int n, int just_w,
+	int word_space, int char_space)
 {
 	struct textop t;
 	if (n > 255)
 		n = 255;
+	if (n < 0)
+		n = 0;
 	memcpy(t.s, s, (size_t)n);
 	t.n = n;
-	int cw = text_cell_w(cur->cell_h), ch = cur->cell_h;
-	int w = n * cw;
-	if (cur->halign == 1)
-		x -= w / 2;
-	else if (cur->halign == 2)
-		x -= w;
-	int base = baseline_of(ch);
-	switch (cur->valign) {
-	case 1: y -= ch / 2 - 1; break;          /* half line */
-	case 2: y -= 1; break;                   /* ascent line */
-	case 3: y -= ch - 1; break;              /* bottom */
-	case 4: y -= ch - 2; break;              /* descent */
-	case 5: break;                           /* top */
-	default: y -= base; break;               /* baseline */
-	}
-	t.x = x;
-	t.y = y;
-	draw_to_targets((struct grect){x, y, w + 1, ch}, cur_clip(), draw_text, &t);
+	struct tmetrics m;
+	metrics_of(cur, &m);
+	layout(&t, &m, just_w, word_space, char_space);
+	t.px = x;
+	t.py = y;
+	t.ox = cur->halign == 1 ? -floor(t.w / 2) : cur->halign == 2 ? -t.w : 0;
+	t.oy = -valign_dy(&m, cur->valign);
+	int margin = 2 + m.cell_h / 6;
+	draw_to_targets(rotated_box(x, y, t.ox, t.oy, t.w, m.cell_h, cur->rotation, margin),
+		cur_clip(), draw_text, &t);
+}
+
+/* Text size, by vst_height (pixels, baseline to top) or vst_point. */
+static void report_size(void)
+{
+	struct tmetrics m;
+	metrics_of(cur, &m);
+	int cw = m.mono ? m.cw : m.maxw;
+	PO(0, cw);
+	PO(1, m.base);
+	PO(2, cw);
+	PO(3, m.cell_h);
+	nout(2, 0);
+}
+
+static void set_text_height(int h)
+{
+	if (h < 4)
+		h = 4;
+	if (h > 400)
+		h = 400;
+	int cell = h * 16 / 13;
+	cur->cell_h = cell < 8 ? 8 : cell > 128 ? 128 : cell;
+	if (cur->font != 1) {
+		/* the em that puts the top of the cell h pixels over the baseline */
+		cairo_font_extents_t fe;
+		cairo_scaled_font_extents(gdos_scaled(cur->font, 100, cur->effects), &fe);
+		cur->em = h * 100 / (fe.ascent > 1 ? fe.ascent : 100);
+	} else
+		cur->em = cur->cell_h * PX_PER_PT * 10 / 16;
+	cur->points = (int)lround(cur->em / PX_PER_PT);
+	report_size();
+}
+
+static void set_text_points(int pt)
+{
+	if (pt < 1)
+		pt = 1;
+	if (pt > 250)
+		pt = 250;
+	cur->points = pt;
+	cur->em = pt * PX_PER_PT;
+	cur->cell_h = pt >= 10 ? 16 * pt / 10 : 8;
+	if (cur->cell_h > 128)
+		cur->cell_h = 128;
+	report_size();
+	if (cur->font == 1)
+		IO(0, pt >= 10 ? pt : 9);
+	else
+		IO(0, pt);
+	mem_w16(contrl + 8, 1);
+}
+
+static int text_advance(uint8_t c)
+{
+	struct tmetrics m;
+	metrics_of(cur, &m);
+	if (m.mono)
+		return m.cw;
+	unsigned long gi;
+	double adv;
+	if (!gdos_glyph(m.sf, c, &gi, &adv))
+		return -1;
+	return (int)lround(adv);
 }
 
 /* ---- raster ---- */
@@ -953,21 +1282,6 @@ static void draw_markers(cairo_t *cr, void *data)
 
 /* ---- dispatch ---- */
 
-static void set_text_height(int cell_h)
-{
-	if (cell_h < 8)
-		cell_h = 8;
-	if (cell_h > 128)
-		cell_h = 128;
-	cur->cell_h = cell_h;
-	int cw = text_cell_w(cell_h);
-	PO(0, cw);
-	PO(1, cell_h <= 8 ? 6 : cell_h * 13 / 16);
-	PO(2, cw);
-	PO(3, cell_h);
-	nout(2, 0);
-}
-
 static void open_workstation(bool virtual_ws)
 {
 	int h = 0;
@@ -985,21 +1299,29 @@ static void open_workstation(bool virtual_ws)
 	}
 	ws_defaults(&ws[h]);
 	mem_w16(contrl + 12, (uint16_t)h);
+	/* As TOS gives them, for a 16 colour screen of our size. */
 	static const int16_t work_out[45] = {
-		0, 0, 0, 279, 279, 3, 7, 0, 6, 8, 2, 24, 12, 16, 3, 0, 4, 2, 4, 1,
-		2, 1, 4, 3, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 512,
-		2, 0, 0, 0, 0};
+		0, 0, 0, 279, 279,      /* size, scaling, pixel size in microns */
+		3, 7, 0, 6, 8, 1,       /* text heights, line types and widths,
+		                           marker types and sizes, fonts */
+		24, 12, NCOLORS, 10,    /* patterns, hatches, colours, GDPs */
+		1, 2, 3, 4, 5, 6, 7, 8, 9, 10,  /* the GDPs */
+		3, 0, 3, 3, 3, 0, 3, 0, 3, 2,   /* the attributes each one uses */
+		1, 1, 1, 0, 512,        /* colour, text rotation, fill, cell array,
+		                           palette */
+		2, 1, 1, 1, 2};         /* locators, valuators, choice, string, type */
 	for (int i = 0; i < 45; i++)
 		IO(i, work_out[i]);
 	IO(0, screen_w - 1);
 	IO(1, screen_h - 1);
-	IO(13, NCOLORS);
-	static const int16_t pts[12] = {8, 6, 0, 1, 0, 40, 16, 32, 0, 15, 0, 0};
+	/* Character, line and marker sizes, smallest then largest. */
+	static const int16_t pts[12] = {5, 4, 7, 13, 1, 0, 40, 0, 15, 11, 120, 88};
 	for (int i = 0; i < 12; i++)
 		PO(i, pts[i]);
-	PO(1, 6); PO(3, 26); PO(5, 40); PO(7, 26);
 	nout(6, 45);
 }
+
+static void vdi_do(int op, int sub, int handle, int nptsin, int nintin);
 
 void vdi_call(uint32_t pb)
 {
@@ -1010,10 +1332,42 @@ void vdi_call(uint32_t pb)
 	ptsout = mem_r32(pb + 16);
 	int op = CI(0), nptsin = CI(1), nintin = CI(3), sub = CI(5);
 	int handle = CI(6);
-	if (M.trace)
-		tos_log("VDI %d (handle %d)", op, handle);
-	nout(0, 0);
+	if (M.trace) {
+		char line[160];
+		int n = snprintf(line, sizeof(line), "VDI %d.%d (handle %d) pts", op, sub, handle);
+		for (int i = 0; i < nptsin * 2 && i < 8 && n < 140; i++)
+			n += snprintf(line + n, sizeof(line) - (size_t)n, " %d", PI(i));
+		n += snprintf(line + n, sizeof(line) - (size_t)n, " int");
+		for (int i = 0; i < nintin && i < 6 && n < 150; i++)
+			n += snprintf(line + n, sizeof(line) - (size_t)n, " %d", II(i));
+		tos_log("%s", line);
+		for (int k = 0; (op == 109 || op == 110 || op == 121) && k < 2; k++) {
+			uint32_t f = mem_r32(contrl + 14 + 4u * (uint32_t)k);
+			tos_log("  %s MFDB $%06X: addr $%06X %dx%d wdwidth %d stand %d planes %d",
+				k ? "dst" : "src", f, mem_r32(f), (int16_t)mem_r16(f + 4),
+				(int16_t)mem_r16(f + 6), (int16_t)mem_r16(f + 8),
+				(int16_t)mem_r16(f + 10), (int16_t)mem_r16(f + 12));
+		}
+	}
+	vdi_do(op, sub, handle, nptsin, nintin);
+	if (M.trace) {
+		char line[400];
+		int nint = (int16_t)mem_r16(contrl + 8), npts = (int16_t)mem_r16(contrl + 4);
+		int maxint = op == 1 || op == 100 || op == 102 ? 45 : 8;
+		int n = snprintf(line, sizeof(line), "  -> int");
+		for (int i = 0; i < nint && i < maxint && n < 380; i++)
+			n += snprintf(line + n, sizeof(line) - (size_t)n, " %d", (int16_t)mem_r16(intout + 2u * (uint32_t)i));
+		n += snprintf(line + n, sizeof(line) - (size_t)n, " pts");
+		for (int i = 0; i < npts * 2 && i < 12 && n < 390; i++)
+			n += snprintf(line + n, sizeof(line) - (size_t)n, " %d", (int16_t)mem_r16(ptsout + 2u * (uint32_t)i));
+		tos_log("%s", line);
+	}
+}
 
+static void vdi_do(int op, int sub, int handle, int nptsin, int nintin)
+{
+	(void)nptsin; (void)nintin;
+	nout(0, 0);
 	if (op == 1 || op == 100) {
 		open_workstation(op == 100);
 		return;
@@ -1049,7 +1403,7 @@ void vdi_call(uint32_t pb)
 		int n = nintin > 255 ? 255 : nintin;
 		for (int i = 0; i < n; i++)
 			s[i] = (uint8_t)II(i);
-		text_at(PI(0), PI(1), s, n);
+		text_at(PI(0), PI(1), s, n, 0, 0, 0);
 		break;
 	}
 	case 9: {                                          /* v_fillarea */
@@ -1100,15 +1454,19 @@ void vdi_call(uint32_t pb)
 			int n = nintin - 2 > 255 ? 255 : nintin - 2;
 			for (int i = 0; i < n; i++)
 				t[i] = (uint8_t)II(i + 2);
-			text_at(PI(0), PI(1), t, n < 0 ? 0 : n);
+			text_at(PI(0), PI(1), t, n < 0 ? 0 : n, PI(2), II(0), II(1));
 			break;
 		}
 		default: break;
 		}
 		break;
 	}
-	case 12: set_text_height(PI(1) * 16 / 13 + (PI(1) <= 6 ? 0 : 0)); break; /* vst_height */
-	case 13: cur->rotation = II(0); IO(0, 0); nout(0, 1); break;
+	case 12: set_text_height(PI(1)); break;            /* vst_height */
+	case 13:                                           /* vst_rotation */
+		cur->rotation = ((II(0) + 450) / 900 % 4 + 4) % 4 * 900;
+		IO(0, cur->rotation);
+		nout(0, 1);
+		break;
 	case 14:                                           /* vs_color */
 		if (II(0) >= 0 && II(0) < NCOLORS)
 			for (int c = 0; c < 3; c++)
@@ -1120,7 +1478,18 @@ void vdi_call(uint32_t pb)
 	case 18: cur->mark_type = II(0) < 1 || II(0) > 6 ? 3 : II(0); IO(0, cur->mark_type); nout(0, 1); break;
 	case 19: cur->mark_h = PI(1) < 1 ? 1 : PI(1); PO(0, 0); PO(1, cur->mark_h); nout(1, 0); break;
 	case 20: cur->mark_color = II(0); IO(0, II(0)); nout(0, 1); break;
-	case 21: cur->font = II(0); IO(0, 1); nout(0, 1); break;
+	case 21: {                                         /* vst_font */
+		int id = font_by_id(II(0))->id;
+		if (!cur->fonts_loaded)
+			id = 1;
+		if (id != cur->font) {
+			cur->font = id;
+			set_text_points(cur->points);
+		}
+		IO(0, id);
+		nout(0, 1);
+		break;
+	}
 	case 22: cur->text_color = II(0); IO(0, II(0)); nout(0, 1); break;
 	case 23: cur->fill_int = II(0) < 0 || II(0) > 4 ? 0 : II(0); IO(0, cur->fill_int); nout(0, 1); break;
 	case 24: cur->fill_style = II(0) < 1 ? 1 : II(0); IO(0, cur->fill_style); nout(0, 1); break;
@@ -1140,10 +1509,9 @@ void vdi_call(uint32_t pb)
 		nout(1, 5);
 		break;
 	case 38:                                           /* vqt_attributes */
-		IO(0, 1); IO(1, cur->text_color); IO(2, cur->rotation); IO(3, cur->halign);
+		report_size();
+		IO(0, cur->font); IO(1, cur->text_color); IO(2, cur->rotation); IO(3, cur->halign);
 		IO(4, cur->valign); IO(5, cur->wrmode);
-		PO(0, text_cell_w(cur->cell_h)); PO(1, baseline_of(cur->cell_h));
-		PO(2, text_cell_w(cur->cell_h)); PO(3, cur->cell_h);
 		nout(2, 6);
 		break;
 	case 39:                                           /* vst_alignment */
@@ -1165,23 +1533,33 @@ void vdi_call(uint32_t pb)
 			for (int i = 0; i < 45; i++)
 				IO(i, 0);
 			IO(0, 4);       /* screen type */
-			IO(1, NCOLORS); /* colours shown at once */
+			IO(1, NCOLORS); /* background colours */
+			IO(2, 0x3F);    /* text effects */
 			IO(4, PLANES);
 			IO(5, 1);       /* lookup table */
 			IO(6, 1000);    /* raster speed */
+			IO(7, 1);       /* contour fill */
+			IO(8, 1);       /* text rotation: right angles */
+			IO(9, 4);       /* writing modes */
+			IO(10, 2);      /* input: sample */
+			IO(11, 1);      /* text alignment */
+			IO(14, -1);     /* polygon points: no limit */
+			IO(15, -1);     /* intin: no limit */
+			IO(16, 2);      /* mouse buttons */
 			IO(19, cur->clip_on);
+			/* The clip rectangle, then nothing. */
+			struct grect c = cur->clip_on ? cur->clip :
+				(struct grect){0, 0, screen_w, screen_h};
+			for (int i = 0; i < 12; i++)
+				PO(i, 0);
+			PO(0, c.x); PO(1, c.y);
+			PO(2, c.x + c.w - 1); PO(3, c.y + c.h - 1);
 			nout(6, 45);
 		}
 		break;
 	case 104: cur->fill_perim = II(0) != 0; IO(0, cur->fill_perim); nout(0, 1); break;
-	case 106: cur->effects = II(0) & 0x1F; IO(0, cur->effects); nout(0, 1); break;
-	case 107: {                                        /* vst_point */
-		int pt = II(0);
-		set_text_height(pt >= 10 ? 16 * pt / 10 : 8);
-		IO(0, pt >= 10 ? pt : 9);
-		nout(2, 1);
-		break;
-	}
+	case 106: cur->effects = II(0) & 0x3F; IO(0, cur->effects); nout(0, 1); break;
+	case 107: set_text_points(II(0)); break;           /* vst_point */
 	case 108: cur->line_beg = II(0); cur->line_end = II(1); break;
 	case 109: raster_copy(II(0), 0, 1, 0); break;       /* vro_cpyfm */
 	case 110: vr_trnfm(); break;
@@ -1200,18 +1578,54 @@ void vdi_call(uint32_t pb)
 	}
 	case 115: IO(0, 2); nout(0, 1); break;              /* vqin_mode: sample */
 	case 116: {                                        /* vqt_extent */
-		int w = nintin * text_cell_w(cur->cell_h), hh = cur->cell_h;
-		PO(0, 0); PO(1, 0); PO(2, w); PO(3, 0); PO(4, w); PO(5, hh); PO(6, 0); PO(7, hh);
+		struct textop t;
+		struct tmetrics m;
+		t.n = nintin > 255 ? 255 : nintin < 0 ? 0 : nintin;
+		for (int i = 0; i < t.n; i++)
+			t.s[i] = (uint8_t)II(i);
+		metrics_of(cur, &m);
+		layout(&t, &m, 0, 0, 0);
+		int w = (int)ceil(t.w), hh = m.cell_h;
+		if (cur->effects & 1 && m.mono)
+			w++;
+		/* the text's corners, anticlockwise from its bottom left, turned
+		 * with it (y up) and moved to sit in the box from 0,0 */
+		int cx[4] = {0, w, w, 0}, cy[4] = {0, 0, hh, hh};
+		for (int i = 0; i < 4; i++) {
+			int x = cx[i], y = cy[i];
+			switch (cur->rotation) {
+			case 900: x = hh - cy[i]; y = cx[i]; break;
+			case 1800: x = w - cx[i]; y = hh - cy[i]; break;
+			case 2700: x = cy[i]; y = w - cx[i]; break;
+			}
+			PO(2 * i, x);
+			PO(2 * i + 1, y);
+		}
 		nout(4, 0);
 		break;
 	}
-	case 117:                                          /* vqt_width */
-		IO(0, II(0));
-		PO(0, text_cell_w(cur->cell_h)); PO(1, 0); PO(2, 0); PO(3, 0); PO(4, 0); PO(5, 0);
+	case 117: {                                        /* vqt_width */
+		struct tmetrics m;
+		metrics_of(cur, &m);
+		int adv = text_advance((uint8_t)II(0));
+		IO(0, adv < 0 ? -1 : II(0));
+		PO(0, adv < 0 ? 0 : adv); PO(1, 0); PO(2, 0); PO(3, 0); PO(4, 0); PO(5, 0);
 		nout(3, 1);
 		break;
-	case 119: IO(0, 0); nout(0, 1); break;              /* vst_load_fonts */
-	case 120: break;
+	}
+	case 119:                                          /* vst_load_fonts */
+		cur->fonts_loaded = true;
+		IO(0, NFONTS - 1);
+		nout(0, 1);
+		break;
+	case 120:                                          /* vst_unload_fonts */
+		cur->fonts_loaded = false;
+		if (cur->font != 1) {
+			cur->font = 1;
+			set_text_points(cur->points);
+		}
+		nout(0, 0);
+		break;
 	case 121: raster_copy(0, II(0), II(1), II(2)); break; /* vrt_cpyfm */
 	case 122: case 123: break;                         /* show/hide mouse */
 	case 124:                                          /* vq_mouse */
@@ -1233,21 +1647,36 @@ void vdi_call(uint32_t pb)
 		}
 		break;
 	case 130: {                                        /* vqt_name */
-		const char *name = "System";
-		IO(0, 1);
+		int k = II(0);
+		if (k < 1 || k > (cur->fonts_loaded ? NFONTS : 1))
+			k = 1;
+		const struct gdos_font *f = &gdos_fonts[k - 1];
+		IO(0, f->id);
+		size_t len = strlen(f->name);
 		for (int i = 0; i < 32; i++)
-			IO(1 + i, i < 6 ? name[i] : 0);
+			IO(1 + i, i < (int)len ? f->name[i] : 0);
 		nout(0, 33);
 		break;
 	}
-	case 131:                                          /* vqt_fontinfo */
+	case 131: {                                        /* vqt_fontinfo */
+		struct tmetrics m;
+		metrics_of(cur, &m);
+		int below = m.cell_h - m.base - (m.mono ? 1 : 0);
+		int fx = cur->effects;
+		int extra = (fx & 1 && m.mono) ? 1 : 0;
+		if (fx & 16)
+			extra += 2;
+		if (fx & 32)
+			extra += m.cell_h >= 24 ? 2 : 1;
+		int slant = fx & 4 ? m.base / 4 : 0;
 		IO(0, 32); IO(1, 255);
-		PO(0, text_cell_w(cur->cell_h)); PO(1, cur->cell_h - baseline_of(cur->cell_h) - 1);
-		PO(2, 0); PO(3, cur->cell_h - baseline_of(cur->cell_h) - 1); PO(4, 0);
-		PO(5, baseline_of(cur->cell_h) / 2); PO(6, 0); PO(7, baseline_of(cur->cell_h) - 2);
-		PO(8, 0); PO(9, baseline_of(cur->cell_h));
+		PO(0, m.maxw); PO(1, below);
+		PO(2, extra); PO(3, below); PO(4, slant);
+		PO(5, m.base - m.half); PO(6, slant); PO(7, m.base - valign_dy(&m, 2));
+		PO(8, 0); PO(9, m.base);
 		nout(5, 2);
 		break;
+	}
 	default:
 		if (M.trace)
 			tos_log("VDI function %d is not supported yet", op);

@@ -90,10 +90,11 @@ struct config {
 	struct icon_pos icons[MAX_ICON_POS];
 	int n_icons;
 	char path[512];
+	struct timespec mtime;     /* of the file, when last read or written */
 };
 
 void config_load(struct config *cfg);
-void config_save(const struct config *cfg);
+void config_save(struct config *cfg);
 bool config_icon_pos(const struct config *cfg, const char *id, int *x, int *y);
 void config_set_icon_pos(struct config *cfg, const char *id, int x, int y);
 
@@ -211,6 +212,7 @@ struct desk_item {
 enum menu_cmd {
 	CMD_NONE,
 	CMD_ABOUT,
+	CMD_CONTROL_PANEL,
 	CMD_ACCESSORY,        /* + index in arg */
 	CMD_OPEN,
 	CMD_INFO,
@@ -360,6 +362,7 @@ struct server {
 
 	struct wl_event_source *tick;
 	struct config cfg;
+	struct timespec cfg_seen;   /* settings file change waiting a tick */
 	struct fs_list apps;
 	bool apps_loaded;
 	int cascade;
@@ -391,7 +394,7 @@ void gwin_raise(struct gwin *win);
 void gwin_set_pos(struct gwin *win, int x, int y);
 void gwin_set_size(struct gwin *win, int w, int h);
 void gwin_toggle_maximize(struct gwin *win);
-void gwin_close(struct gwin *win);
+void gwin_close(struct gwin *win, const char *why);
 void gwin_begin_grab(struct gwin *win, enum grab_mode mode, uint32_t edges);
 void gwin_redraw_frame(struct gwin *win);
 void gwin_set_title(struct gwin *win, const char *title);
@@ -472,6 +475,13 @@ void folder_new_folder(struct gwin *win);
 void folders_refresh_all(struct server *s);
 void folder_info(struct gwin *win);
 void open_path(struct server *s, const char *path, enum fs_kind kind);
+/* gemrun next to gemdesk, or on the PATH */
+void find_gemrun(char *out, size_t size);
+
+/* control.c: the Control Panel (XControl) and its CPX modules */
+bool control_is_cpx(const char *path);
+void control_panel_open(struct server *s, const char *cpx);  /* cpx may be NULL */
+void control_poll(struct server *s);
 
 /* alert.c */
 struct gwin *alert_show(struct server *s, char icon, const char *title,
@@ -488,6 +498,7 @@ void disks_close_all(struct server *s);
 const char *disk_image_for_dir(const char *path);   /* NULL if not on one */
 const char *disk_root_for_dir(const char *path);
 bool disk_is_read_only(const char *dir);
+void disk_sync(struct server *s, const char *root);  /* save changes now */
 
 /* drag.c */
 void drag_begin_desktop(struct server *s, int index, double x, double y);

@@ -1959,8 +1959,12 @@ static inline void m68ki_exception_bus_error(void)
 
 	uint sr = m68ki_init_exception();
 
-	/* Note: This is implemented for 68010 only! */
-	m68ki_stack_frame_1000(REG_PPC, sr, EXCEPTION_BUS_ERROR);
+	/* gemrun: a 68000 stacks the short bus error frame (as for an
+	 * address error); later CPUs the 68010 format here. */
+	if(CPU_TYPE_IS_000(CPU_TYPE))
+		m68ki_stack_frame_buserr(sr);
+	else
+		m68ki_stack_frame_1000(REG_PPC, sr, EXCEPTION_BUS_ERROR);
 
 	m68ki_jump_vector(EXCEPTION_BUS_ERROR);
 

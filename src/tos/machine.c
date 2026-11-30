@@ -9,6 +9,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <setjmp.h>
 #include <string.h>
 #include <time.h>
 
@@ -22,6 +23,11 @@ static uint64_t now_ms(void)
 	struct timespec ts;
 	clock_gettime(CLOCK_MONOTONIC, &ts);
 	return (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000;
+}
+
+uint64_t machine_now_ms(void)
+{
+	return now_ms();
 }
 
 uint32_t machine_hz200(void)
@@ -61,6 +67,37 @@ uint8_t *mem_ptr(uint32_t a, uint32_t len)
 	return NULL;
 }
 
+/* Hardware registers. Most read as zero, but a few that programs poll in
+ * a loop must move, or the program would wait for ever. */
+static uint8_t io_r8(uint32_t a)
+{
+	M.last_io = a;
+	uint64_t us = (now_ms() - M.start_ms) * 1000;
+	switch (a) {
+	case 0xFFFC00: case 0xFFFC04:
+		return 0x02;   /* keyboard and MIDI ACIAs: ready to send, no data */
+	case 0xFFFA01:
+		return 0x10;   /* MFP GPIP: mono monitor, disk done, no key waiting */
+	case 0xFF8201: return (uint8_t)(M.phys >> 16);
+	case 0xFF8203: return (uint8_t)(M.phys >> 8);
+	case 0xFF8205: case 0xFF8207: case 0xFF8209: {
+		/* video address counter, sweeping the screen 71 times a second */
+		uint32_t off = (uint32_t)(us % 14085) * 32000 / 14085;
+		uint32_t v = M.phys + off;
+		return (uint8_t)(a == 0xFF8205 ? v >> 16 : a == 0xFF8207 ? v >> 8 : v);
+	}
+	case 0xFF8260: return (uint8_t)M.rez;
+	case 0xFFFA1F: case 0xFFFA21: case 0xFFFA23: case 0xFFFA25:
+		return (uint8_t)(255 - (us / 4) % 256);   /* MFP timer data */
+	default:
+		if (a >= 0xFF8240 && a < 0xFF8260) {
+			uint16_t c = M.palette[(a - 0xFF8240) / 2];
+			return (uint8_t)(a & 1 ? c : c >> 8);
+		}
+		return 0;
+	}
+}
+
 uint8_t mem_r8(uint32_t a)
 {
 	a &= 0xFFFFFF;
@@ -69,7 +106,9 @@ uint8_t mem_r8(uint32_t a)
 	if (a >= ROM_BASE && a < ROM_BASE + ROM_SIZE)
 		return M.rom[a - ROM_BASE];
 	if (a >= IO_BASE)
-		return 0; /* hardware registers read as zero */
+		return io_r8(a);
+	if (a >= 0xFA0000)
+		return 0; /* cartridge and the old TOS 1 ROM: nothing there */
 	unmapped(a, false);
 	return 0;
 }
@@ -89,10 +128,38 @@ void mem_w8(uint32_t a, uint8_t v)
 	a &= 0xFFFFFF;
 	if (a < M.ram_size) {
 		M.ram[a] = v;
+		if (a - M.phys < 32000)
+			M.screen_dirty = true;
 		return;
 	}
-	if (a >= IO_BASE || (a >= ROM_BASE && a < ROM_BASE + ROM_SIZE))
-		return; /* hardware and ROM ignore writes */
+	if (a >= 0xFF8240 && a < 0xFF8260) {
+		/* palette registers */
+		uint16_t *c = &M.palette[(a - 0xFF8240) / 2];
+		*c = a & 1 ? (uint16_t)((*c & 0xFF00) | v) : (uint16_t)((*c & 0xFF) | v << 8);
+		M.screen_dirty = true;
+		return;
+	}
+	if (a == 0xFF8260) {
+		if ((v & 3) != 3 && (v & 3) != M.rez) {
+			M.rez = v & 3;
+			M.rez_changed = true;
+			M.screen_dirty = true;
+		}
+		return;
+	}
+	if (a == 0xFF8201 || a == 0xFF8203) {
+		/* video base: where the screen is shown from */
+		int sh = a == 0xFF8201 ? 16 : 8;
+		M.phys = (M.phys & ~(0xFFu << sh)) | (uint32_t)v << sh;
+		M.screen_dirty = true;
+		return;
+	}
+	/* Hardware ignores most writes, and ROM all of them. That includes
+	 * $FA0000-$FEFFFF, the cartridge and where TOS 1 lived: programs that
+	 * patch "the ROM" there would get a bus error on a real ST, and here
+	 * simply carry on. */
+	if (a >= 0xFA0000)
+		return;
 	unmapped(a, true);
 }
 
@@ -123,13 +190,48 @@ size_t mem_strcpy_from(char *dst, size_t size, uint32_t a)
 	return i;
 }
 
+/* Would this access give a bus error on an ST (with TOS 2.06 in ROM at
+ * $E00000)? Programs probe hardware and memory this way, with their own
+ * bus error handler, and a program that jumps into nowhere stops at once
+ * instead of running through empty memory. */
+static bool bus_error(uint32_t a, bool write)
+{
+	a &= 0xFFFFFF;
+	if (a < M.ram_size)
+		/* The first 2 KB are the supervisor's only. Only writes are
+		 * stopped here: the ROM is not the real TOS, so programs that
+		 * look things up in its tables (virus checkers do) can end up
+		 * reading low memory, where an ST would have pointed into ROM. */
+		return write && a < 0x800 &&
+			!(m68k_get_reg(NULL, M68K_REG_SR) & 0x2000);
+	if (a >= IO_BASE)
+		return false;                 /* hardware: lenient */
+	if (a >= ROM_BASE && a < ROM_BASE + ROM_SIZE)
+		return write;                 /* TOS ROM: reads only */
+	if (a >= 0xFA0000 && a < 0xFC0000)
+		return write;                 /* cartridge: reads only */
+	return true;                      /* nothing there */
+}
+
+/* The 68000's own accesses (not TOS's, which is C here) can take a bus
+ * error; the exception does not return here. */
+static void check_bus(uint32_t a, uint32_t len, bool write)
+{
+	if (M.in_os || !M.running)
+		return;
+	if (bus_error(a, write) || (len > 1 && bus_error(a + len - 1, write))) {
+		M.bus_error_addr = a & 0xFFFFFF;
+		m68k_pulse_bus_error_at(a, write);
+	}
+}
+
 /* Musashi's memory callbacks */
-unsigned int m68k_read_memory_8(unsigned int a) { return mem_r8(a); }
-unsigned int m68k_read_memory_16(unsigned int a) { return mem_r16(a); }
-unsigned int m68k_read_memory_32(unsigned int a) { return mem_r32(a); }
-void m68k_write_memory_8(unsigned int a, unsigned int v) { mem_w8(a, (uint8_t)v); }
-void m68k_write_memory_16(unsigned int a, unsigned int v) { mem_w16(a, (uint16_t)v); }
-void m68k_write_memory_32(unsigned int a, unsigned int v) { mem_w32(a, v); }
+unsigned int m68k_read_memory_8(unsigned int a) { check_bus(a, 1, false); return mem_r8(a); }
+unsigned int m68k_read_memory_16(unsigned int a) { check_bus(a, 2, false); return mem_r16(a); }
+unsigned int m68k_read_memory_32(unsigned int a) { check_bus(a, 4, false); return mem_r32(a); }
+void m68k_write_memory_8(unsigned int a, unsigned int v) { check_bus(a, 1, true); mem_w8(a, (uint8_t)v); }
+void m68k_write_memory_16(unsigned int a, unsigned int v) { check_bus(a, 2, true); mem_w16(a, (uint16_t)v); }
+void m68k_write_memory_32(unsigned int a, unsigned int v) { check_bus(a, 4, true); mem_w32(a, v); }
 unsigned int m68k_read_disassembler_8(unsigned int a) { return mem_r8(a); }
 unsigned int m68k_read_disassembler_16(unsigned int a) { return mem_r16(a); }
 unsigned int m68k_read_disassembler_32(unsigned int a) { return mem_r32(a); }
@@ -160,6 +262,20 @@ static void build_rom(void)
 		rom_w16(STUB_ADDR(i) + 2, 0x4E73); /* RTE */
 	}
 	rom_w16(RTS_ADDR, 0x4E75);
+
+	/* The keyboard interrupt, for mouse packets: call the mouse vector
+	 * with a0 pointing at the packet, as the IKBD handler does. */
+	static const uint16_t ikbd[] = {
+		0x48E7, 0xFFFE,                      /* movem.l d0-a6,-(sp) */
+		0x41F8, IKBD_PACKET,                 /* lea IKBD_PACKET.w,a0 */
+		0x2278, 0x0E80,                      /* movea.l mousevec.w,a1 */
+		0x4E91,                              /* jsr (a1) */
+		0x4CDF, 0x7FFF,                      /* movem.l (sp)+,d0-a6 */
+		0x4238, IKBD_BUSY,                   /* clr.b IKBD_BUSY.w */
+		0x4E73,                              /* rte */
+	};
+	for (size_t i = 0; i < sizeof(ikbd) / sizeof(ikbd[0]); i++)
+		rom_w16(IKBD_ROUTINE + 2u * (uint32_t)i, ikbd[i]);
 
 	/* OS header, as found at _sysbase. Claims TOS 2.06, which is what
 	 * most late ST software expects; the date is gemrun's own. */
@@ -241,6 +357,13 @@ bool machine_init(uint32_t ram_size, int cpu)
 		return false;
 	M.ram_size = ram_size;
 	M.screen = ram_size - 0x8000;   /* 32000 bytes, 256 aligned */
+	M.phys = M.screen;
+	M.rez = 2;
+	static const uint16_t tos_palette[16] = {
+		0x777, 0x700, 0x070, 0x770, 0x007, 0x707, 0x077, 0x555,
+		0x333, 0x733, 0x373, 0x773, 0x337, 0x737, 0x377, 0x000,
+	};
+	memcpy(M.palette, tos_palette, sizeof(tos_palette));
 	M.memtop = M.screen;
 	M.start_ms = now_ms();
 	cpu_type = cpu == 30 ? M68K_CPU_TYPE_68030 :
@@ -296,6 +419,11 @@ uint32_t arg_l(int off)
 	return mem_r32(caller_sp() + (uint32_t)off);
 }
 
+void machine_yield(void)
+{
+	m68k_end_timeslice();
+}
+
 void machine_exit(int code)
 {
 	M.exit_code = code;
@@ -318,8 +446,30 @@ static void crash(int vector)
 		pc = mem_r32(sp + 10);
 	else
 		pc = mem_r32(sp + 2);
-	tos_log("the program crashed: %d bombs (%s) at $%06X",
-		vector, crash_names[vector - 2], pc);
+	pc &= 0xFFFFFF;    /* the 68000 has 24 address lines */
+	uint16_t sr = mem_r16(vector <= 3 && cpu_type == M68K_CPU_TYPE_68000 ? sp + 8 : sp);
+	if (vector == 2)
+		tos_log("the program crashed: 2 bombs (bus error) at $%06X, "
+			"accessing $%06X", pc, M.bus_error_addr);
+	else
+		tos_log("the program crashed: %d bombs (%s) at $%06X",
+			vector, crash_names[vector - 2], pc);
+	/* What it was doing, for working out why: the code it stopped at
+	 * (which may be past the instruction, for a bus error), and whether
+	 * it was in supervisor mode. */
+	char code[160] = "";
+	for (int i = 0; i < 20; i++)
+		snprintf(code + strlen(code), sizeof(code) - strlen(code), " %04X",
+			mem_r16((pc & ~1u) - 24 + 2u * (uint32_t)i));
+	tos_log("  %s mode, SR $%04X; code from $%06X:%s", sr & 0x2000 ?
+		"supervisor" : "user", sr, (pc & ~1u) - 24, code);
+	char regs[200] = "";
+	for (int r = M68K_REG_D0; r <= M68K_REG_A6; r++)
+		snprintf(regs + strlen(regs), sizeof(regs) - strlen(regs), "%s%c%d=%08X",
+			r == M68K_REG_A0 ? " /" : " ", r < M68K_REG_A0 ? 'D' : 'A', r & 7,
+			m68k_get_reg(NULL, (m68k_register_t)r));
+	tos_log("  registers:%s USP=%08X", regs, m68k_get_reg(NULL, M68K_REG_USP));
+	gem_crash_alert(gemrun_program_name(), vector, crash_names[vector - 2], pc);
 	machine_exit(-vector);
 }
 
@@ -331,6 +481,8 @@ int tos_illegal_hook(int opcode)
 		return 0; /* a real illegal instruction: take the exception */
 
 	int stub = (int)((ppc - STUB_AREA) / 4);
+	bool was_in_os = M.in_os;
+	M.in_os = true;
 	switch (stub) {
 	case STUB_GEMDOS:
 		m68k_set_reg(M68K_REG_D0, (uint32_t)gemdos_call());
@@ -362,11 +514,75 @@ int tos_illegal_hook(int opcode)
 		break;
 	case STUB_CALL_RETURN:
 		break;
+	case STUB_SUB_RETURN:
+		M.sub_done = true;
+		m68k_end_timeslice();
+		break;
 	default:
 		crash(stub - STUB_CRASH + 2);
 		break;
 	}
+	M.in_os = was_in_os;
+	M.last_os_ms = now_ms();
 	return 1;
+}
+
+/* Musashi's traps for bus and address errors, set by the m68k_execute
+ * a TOS call came from: a nested run sets them again, so put them back. */
+extern jmp_buf m68ki_aerr_trap, m68ki_bus_error_jmp_buf;
+
+int32_t machine_call(uint32_t func, const void *block, int len)
+{
+	static int depth;
+	if (depth >= 4 || !func || (func & 1))
+		return 0;
+	unsigned int regs[M68K_REG_ISP + 1];
+	static const int saved[] = {M68K_REG_D0, M68K_REG_D1, M68K_REG_D2, M68K_REG_D3,
+		M68K_REG_D4, M68K_REG_D5, M68K_REG_D6, M68K_REG_D7, M68K_REG_A0, M68K_REG_A1,
+		M68K_REG_A2, M68K_REG_A3, M68K_REG_A4, M68K_REG_A5, M68K_REG_A6, M68K_REG_A7,
+		M68K_REG_PC, M68K_REG_SR, M68K_REG_USP, M68K_REG_ISP};
+	int nsaved = (int)(sizeof(saved) / sizeof(saved[0]));
+	for (int i = 0; i < nsaved; i++)
+		regs[i] = m68k_get_reg(NULL, saved[i]);
+	jmp_buf aerr, berr;
+	memcpy(aerr, m68ki_aerr_trap, sizeof(aerr));
+	memcpy(berr, m68ki_bus_error_jmp_buf, sizeof(berr));
+	bool was_in_os = M.in_os, was_done = M.sub_done;
+
+	/* We are in supervisor mode, in a trap: build below its frame. */
+	uint32_t sp = (m68k_get_reg(NULL, M68K_REG_A7) - 64) & ~1u;
+	sp -= (uint32_t)((len + 1) & ~1);
+	uint32_t data = sp;
+	for (int i = 0; i < len; i++)
+		mem_w8(data + (uint32_t)i, ((const uint8_t *)block)[i]);
+	sp -= 4; mem_w32(sp, data);
+	sp -= 4; mem_w32(sp, STUB_ADDR(STUB_SUB_RETURN));
+	m68k_set_reg(M68K_REG_A7, sp);
+	m68k_set_reg(M68K_REG_PC, func);
+
+	depth++;
+	M.in_os = false;
+	M.sub_done = false;
+	uint64_t start = now_ms();
+	while (!M.sub_done && M.running && now_ms() - start < 3000)
+		m68k_execute(20000);
+	if (!M.sub_done && M.running)
+		tos_log("a routine of the program's at $%06X did not return; gave up on it", func);
+	int32_t d0 = (int32_t)m68k_get_reg(NULL, M68K_REG_D0);
+	depth--;
+
+	M.in_os = was_in_os;
+	M.sub_done = was_done;
+	memcpy(m68ki_aerr_trap, aerr, sizeof(aerr));
+	memcpy(m68ki_bus_error_jmp_buf, berr, sizeof(berr));
+	/* SR first: setting it may swap A7 between the stack pointers. */
+	for (int i = nsaved - 1; i >= 0; i--)
+		if (saved[i] == M68K_REG_SR)
+			m68k_set_reg(M68K_REG_SR, regs[i]);
+	for (int i = 0; i < nsaved; i++)
+		if (saved[i] != M68K_REG_SR)
+			m68k_set_reg(saved[i], regs[i]);
+	return d0;
 }
 
 static void start_program(uint32_t bp, uint32_t ssp_top)
@@ -394,17 +610,121 @@ void machine_start_child(uint32_t bp)
 	start_program(bp, ssp() - 16);
 }
 
+/* Take an interrupt at `level` now: stack a frame as the 68000 would and
+ * start the handler, which returns with RTE to where the program was. */
+static bool interrupt(uint32_t handler, int level, int vector)
+{
+	uint32_t sr = m68k_get_reg(NULL, M68K_REG_SR);
+	if ((int)((sr >> 8) & 7) >= level)
+		return false;
+	uint32_t pc = m68k_get_reg(NULL, M68K_REG_PC);
+	/* Setting SR from outside does not swap stacks in Musashi: do it here,
+	 * so that the RTE at the end swaps back properly. */
+	uint32_t usp = m68k_get_reg(NULL, M68K_REG_USP);
+	uint32_t isp = m68k_get_reg(NULL, M68K_REG_ISP);
+	m68k_set_reg(M68K_REG_SR, ((sr | 0x2000) & ~0x8700u) | (uint32_t)level << 8);
+	uint32_t sp = isp;
+	if (!(sr & 0x2000))
+		m68k_set_reg(M68K_REG_USP, usp);   /* S is set now: stores it away */
+	else
+		sp = m68k_get_reg(NULL, M68K_REG_A7);
+	if (frame_size() == 8) {
+		sp -= 2;
+		mem_w16(sp, (uint16_t)(vector * 4));
+	}
+	sp -= 4;
+	mem_w32(sp, pc);
+	sp -= 2;
+	mem_w16(sp, (uint16_t)sr);
+	m68k_set_reg(M68K_REG_A7, sp);
+	m68k_set_reg(M68K_REG_PC, handler);
+	return true;
+}
+
+bool machine_mouse_packet(uint8_t header, int dx, int dy)
+{
+	uint32_t vec = mem_r32(0x0E80);
+	if (vec == RTS_ADDR || vec == 0 || M.ram[IKBD_BUSY])
+		return false;
+	if (dx < -128) dx = -128;
+	if (dx > 127) dx = 127;
+	if (dy < -128) dy = -128;
+	if (dy > 127) dy = 127;
+	M.ram[IKBD_PACKET] = header;
+	M.ram[IKBD_PACKET + 1] = (uint8_t)(int8_t)dx;
+	M.ram[IKBD_PACKET + 2] = (uint8_t)(int8_t)dy;
+	if (!interrupt(IKBD_ROUTINE, 6, 70))
+		return false;
+	M.ram[IKBD_BUSY] = 1;
+	return true;
+}
+
+/* 50 times a second, if the program has a vertical blank handler of its
+ * own at $70, run it. */
+void machine_vbl(void)
+{
+	uint32_t vec = mem_r32(0x70);
+	if (vec != STUB_ADDR(STUB_TRAP_OTHER) && vec != 0)
+		interrupt(vec, 4, 28);
+}
+
+/* Between slices of 68000 time: keep the windows alive, and notice a
+ * program that has stopped calling TOS for a long while. */
+static uint64_t stuck_after = 8000;
+
+void machine_idle(void)
+{
+	static uint64_t last, next_vbl;
+	uint64_t now = now_ms();
+	if (!M.in_os && now >= next_vbl) {
+		machine_vbl();
+		next_vbl = now - next_vbl > 100 ? now + 20 : next_vbl + 20;
+	}
+	if (now - last < 20)
+		return;
+	last = now;
+	gem_idle();
+	if (M.in_os || now - M.last_os_ms < stuck_after || !M.running)
+		return;
+	char name[64];
+	snprintf(name, sizeof(name), "%s", gemrun_program_name());
+	char *dot = strrchr(name, '.');
+	if (dot && dot != name)
+		*dot = 0;
+	unsigned secs = (unsigned)((now - M.last_os_ms) / 1000);
+	if (gem_stuck_alert(name, secs)) {
+		M.last_os_ms = now_ms();   /* Wait: ask again if it stays stuck */
+		stuck_after = 30000;
+		return;
+	}
+	if (!M.running)
+		return;
+	if (!wl_present()) {
+		/* no display: say so once, on the terminal */
+		tos_log("%s has made no TOS calls for %u seconds; it may be stuck "
+			"(PC $%06X, last hardware read $%06X). Ctrl+C stops it.", name,
+			secs, m68k_get_reg(NULL, M68K_REG_PC), M.last_io);
+		stuck_after = UINT64_MAX;
+		return;
+	}
+	tos_log("stopped %s: no TOS calls for %u seconds (PC $%06X, last hardware "
+		"read $%06X)", name, secs, m68k_get_reg(NULL, M68K_REG_PC), M.last_io);
+	machine_exit(1);
+}
+
 int machine_run_program(uint32_t bp)
 {
 	gemdos_start(bp);
 	start_program(bp, SSP_TOP);
 	M.running = true;
+	M.last_os_ms = now_ms();
 	while (M.running) {
 		uint32_t hz = machine_hz200();
 		mem_w32(0x4BA, hz);              /* _hz_200 */
 		mem_w32(0x462, hz / 4);          /* _vbclock */
 		mem_w32(0x466, hz / 4);          /* _frclock */
 		m68k_execute(20000);
+		machine_idle();
 	}
 	con_flush();
 	return M.exit_code;

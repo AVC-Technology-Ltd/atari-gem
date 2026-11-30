@@ -9,6 +9,7 @@
 #include "machine.h"
 #include "tos.h"
 #include "floppy.h"
+#include "runlock.h"
 #ifdef HAVE_GEM
 #include "gem/gem.h"
 #endif
@@ -42,10 +43,12 @@ const char *gemrun_program_name(void)
 
 struct disk {
 	char image[PATH_MAX];
-	char dir[PATH_MAX];      /* where its files were copied out */
+	char dir[PATH_MAX];      /* where its files were copied out; "" for -r */
 	struct floppy f;
 	uint64_t sig;
 	bool read_only;
+	int drive;               /* 0 = A: */
+	uint8_t *written;        /* sectors changed through the BIOS, or NULL */
 };
 static struct disk disks[MAX_DRIVES];
 static int ndisks;
@@ -71,11 +74,13 @@ static void remove_tree(const char *dir)
 }
 
 /* Copy an image's files to a private folder; returns that folder. */
-static const char *disk_open(const char *image)
+static const char *disk_open(const char *image, int drive)
 {
 	if (ndisks == MAX_DRIVES)
 		return NULL;
 	struct disk *k = &disks[ndisks];
+	memset(k, 0, sizeof(*k));
+	k->drive = drive;
 	char err[512];
 	if (!realpath(image, k->image) || !floppy_load(k->image, &k->f, err, sizeof(err))) {
 		fprintf(stderr, "gemrun: %s: %s\n", image,
@@ -106,22 +111,148 @@ static const char *disk_open(const char *image)
 	return k->dir;
 }
 
-/* Write back any disk whose files changed, and tidy up. */
+/* An image whose files GEM Desktop already looks after (-r): only its
+ * sectors are used, for programs that read the disk directly. */
+static bool disk_open_raw(const char *image, int drive)
+{
+	if (ndisks == MAX_DRIVES)
+		return false;
+	struct disk *k = &disks[ndisks];
+	memset(k, 0, sizeof(*k));
+	k->drive = drive;
+	char err[512];
+	if (!realpath(image, k->image) || !floppy_load(k->image, &k->f, err, sizeof(err))) {
+		fprintf(stderr, "gemrun: %s: %s\n", image, k->image[0] ? err : strerror(errno));
+		return false;
+	}
+	struct stat st;
+	k->read_only = access(k->image, W_OK) != 0 ||
+		(stat(k->image, &st) == 0 && !(st.st_mode & 0222));
+	ndisks++;
+	return true;
+}
+
+static struct disk *disk_for_drive(int drive)
+{
+	for (int i = 0; i < ndisks; i++)
+		if (disks[i].drive == drive)
+			return &disks[i];
+	return NULL;
+}
+
+/* Sector access for the BIOS and XBIOS (Rwabs, Floprd, Flopwr, Flopfmt). */
+int32_t disk_rw(int drive, bool write, uint32_t buf, uint32_t sector, uint32_t count)
+{
+	struct disk *k = disk_for_drive(drive);
+	if (!k)
+		return EDRVNR;
+	size_t nsec = k->f.size / 512;
+	if (sector > nsec || count > nsec - sector)
+		return -8;                          /* ESECNF */
+	if (write && k->read_only)
+		return -13;                         /* EWRPRO */
+	uint8_t *p = mem_ptr(buf, count * 512);
+	if (!p && count)
+		return -40;                         /* EIMBA */
+	uint8_t *d = k->f.data + (size_t)sector * 512;
+	if (!write) {
+		memcpy(p, d, (size_t)count * 512);
+		return 0;
+	}
+	if (!k->written && !(k->written = calloc(nsec, 1)))
+		return ENSMEM;
+	memcpy(d, p, (size_t)count * 512);
+	memset(k->written + sector, 1, count);
+	return 0;
+}
+
+int32_t disk_fill(int drive, uint32_t sector, uint32_t count, uint8_t value)
+{
+	struct disk *k = disk_for_drive(drive);
+	if (!k)
+		return EDRVNR;
+	size_t nsec = k->f.size / 512;
+	if (sector > nsec || count > nsec - sector)
+		return -8;
+	if (k->read_only)
+		return -13;
+	if (!k->written && !(k->written = calloc(nsec, 1)))
+		return ENSMEM;
+	memset(k->f.data + (size_t)sector * 512, value, (size_t)count * 512);
+	memset(k->written + sector, 1, count);
+	return 0;
+}
+
+bool disk_geometry(int drive, int *sides, int *tracks, int *spt)
+{
+	struct disk *k = disk_for_drive(drive);
+	if (!k)
+		return false;
+	*sides = k->f.sides;
+	*tracks = k->f.tracks;
+	*spt = k->f.spt;
+	return true;
+}
+
+/* Getbpb: the drive's BIOS parameter block, in low memory. */
+uint32_t disk_bpb(int drive)
+{
+	struct disk *k = disk_for_drive(drive);
+	if (!k || drive >= 8 || k->f.bps != 512 || !k->f.spc)
+		return 0;
+	uint32_t a = 0x1A00u + 32u * (uint32_t)drive;
+	int rdlen = (k->f.root_entries * 32 + 511) / 512;
+	int fatrec = k->f.reserved + k->f.spf;
+	int datrec = k->f.reserved + k->f.nfats * k->f.spf + rdlen;
+	uint16_t v[9] = {512, (uint16_t)k->f.spc, (uint16_t)(k->f.spc * 512),
+		(uint16_t)rdlen, (uint16_t)k->f.spf, (uint16_t)fatrec, (uint16_t)datrec,
+		(uint16_t)((k->f.total - datrec) / k->f.spc), 0};
+	for (int i = 0; i < 9; i++)
+		mem_w16(a + 2u * (uint32_t)i, v[i]);
+	return a;
+}
+
+/* Write back any disk whose files or sectors changed, and tidy up. */
 static void disks_close(void)
 {
 	for (int i = 0; i < ndisks; i++) {
 		struct disk *k = &disks[i];
 		char err[512];
-		if (floppy_dir_signature(k->dir) != k->sig) {
-			if (k->read_only)
-				fprintf(stderr, "gemrun: %s is read-only, so changes to it "
-					"were not saved\n", k->image);
-			else if (!floppy_store(&k->f, k->dir, false, err, sizeof(err)) ||
+		bool files = k->dir[0] && floppy_dir_signature(k->dir) != k->sig;
+		if ((files || k->written) && k->read_only) {
+			fprintf(stderr, "gemrun: %s is read-only, so changes to it "
+				"were not saved\n", k->image);
+		} else if (!k->dir[0] && k->written) {
+			/* GEM Desktop has the files: put just the changed sectors into
+			 * the image as it is now, and the desktop picks them up. */
+			struct floppy now = {0};
+			err[0] = 0;
+			if (!floppy_load(k->image, &now, err, sizeof(err)) || now.size != k->f.size) {
+				fprintf(stderr, "gemrun: could not save %s: %s\n", k->image,
+					err[0] ? err : "it changed size");
+			} else {
+				for (size_t s = 0; s < k->f.size / 512; s++)
+					if (k->written[s])
+						memcpy(now.data + s * 512, k->f.data + s * 512, 512);
+				if (!floppy_save(&now, k->image, err, sizeof(err)))
+					fprintf(stderr, "gemrun: could not save %s: %s\n", k->image, err);
+			}
+			floppy_free(&now);
+		} else if (files || k->written) {
+			/* Changed files win over sectors written directly, but a new
+			 * boot sector is kept either way. */
+			if (files && k->written)
+				fprintf(stderr, "gemrun: %s: files and sectors were both "
+					"changed; the files were kept\n", k->image);
+			if ((files && !floppy_store(&k->f, k->dir, false, err, sizeof(err))) ||
 					!floppy_save(&k->f, k->image, err, sizeof(err)))
 				fprintf(stderr, "gemrun: could not save %s: %s\n", k->image, err);
 		}
-		remove_tree(k->dir);
+		if (k->dir[0])
+			remove_tree(k->dir);
 		floppy_free(&k->f);
+		free(k->written);
+		k->written = NULL;
 	}
 	ndisks = 0;
 }
@@ -142,7 +273,7 @@ static bool is_regular_file(const char *path)
 static bool map_drive(int d, const char *what)
 {
 	if (is_regular_file(what)) {
-		const char *dir = disk_open(what);
+		const char *dir = disk_open(what, d);
 		return dir && drive_map(d, dir);
 	}
 	return drive_map(d, what);
@@ -172,7 +303,11 @@ static void usage(FILE *f)
 "  -a IMAGE       use a floppy image as drive A: (changes are saved back)\n"
 "  -C DIR         use DIR as drive C:\n"
 "  -d X=DIR       map drive X: to DIR or to a floppy image (repeatable)\n"
+"  -r X=IMAGE     programs that read drive X:'s sectors directly get this\n"
+"                 image's (for a folder the desktop copied out of it)\n"
 "  -m MB          memory in megabytes, 1 to 14 (default 4)\n"
+"  -w             show the program's screen in a window, not this terminal\n"
+"                 (what GEM Desktop uses)\n"
 "  -c CPU         68000 (default), 68010, 68020 or 68030\n"
 "  -t, --trace    log every TOS call\n"
 "  -h, --help     show this help\n"
@@ -196,14 +331,14 @@ int main(int argc, char **argv)
 		{0},
 	};
 	const char *drive_c = NULL;
-	struct { int d; const char *dir; } maps[MAX_DRIVES];
-	int nmaps = 0;
+	struct { int d; const char *dir; } maps[MAX_DRIVES], raws[MAX_DRIVES];
+	int nmaps = 0, nraws = 0;
 	unsigned mb = 4;
 	int cpu = 0;
 	bool trace = false;
 	int opt;
 
-	while ((opt = getopt_long(argc, argv, "+a:C:d:m:c:thV", longopts, NULL)) != -1) {
+	while ((opt = getopt_long(argc, argv, "+a:C:d:r:m:c:wthV", longopts, NULL)) != -1) {
 		switch (opt) {
 		case 'a':
 			if (nmaps == MAX_DRIVES)
@@ -221,9 +356,19 @@ int main(int argc, char **argv)
 			maps[nmaps].d = toupper((unsigned char)optarg[0]) - 'A';
 			maps[nmaps++].dir = optarg + 2;
 			break;
+		case 'r':
+			if (!isalpha((unsigned char)optarg[0]) || optarg[1] != '=' ||
+					nraws == MAX_DRIVES) {
+				fprintf(stderr, "gemrun: -r wants X=IMAGE, not %s\n", optarg);
+				return 2;
+			}
+			raws[nraws].d = toupper((unsigned char)optarg[0]) - 'A';
+			raws[nraws++].dir = optarg + 2;
+			break;
 		case 'm': mb = (unsigned)atoi(optarg); break;
 		case 'c': cpu = atoi(optarg) % 100; break;
 		case 't': trace = true; break;
+		case 'w': screen_window_mode = true; break;
 		case 'h': usage(stdout); return 0;
 		case 'V': puts("gemrun 0.1.0"); return 0;
 		default: usage(stderr); return 2;
@@ -249,11 +394,15 @@ int main(int argc, char **argv)
 		}
 	}
 
+	for (int i = 0; i < nraws; i++)
+		if (!disk_open_raw(raws[i].dir, raws[i].d))
+			return 1;
+
 	const char *arg = argv[optind];
 	char prog[PATH_MAX], c_dir[PATH_MAX] = "";
 	if (is_regular_file(arg) && floppy_is_image_name(arg)) {
 		/* A floppy image: it becomes A:, and its program is run. */
-		const char *dir = disk_open(arg);
+		const char *dir = disk_open(arg, 0);
 		if (!dir || !drive_map(0, dir))
 			return 1;
 		snprintf(c_dir, sizeof(c_dir), "%s", disks[ndisks - 1].image);
@@ -298,6 +447,12 @@ int main(int argc, char **argv)
 		fprintf(stderr, "gemrun: cannot find %s\n", arg);
 		return 1;
 	}
+	/* From the desktop, one copy of a program at a time. */
+	if (screen_window_mode && runlock_take(prog) == -1) {
+		fprintf(stderr, "gemrun: %s is already running\n", fs_name(prog));
+		return 3;
+	}
+
 	char folder[PATH_MAX];
 	snprintf(folder, sizeof(folder), "%s", prog);
 	dirname(folder);

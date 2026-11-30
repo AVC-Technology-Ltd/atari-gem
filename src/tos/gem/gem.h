@@ -48,6 +48,7 @@ struct gwindow {
 	bool used, open;
 	int handle;               /* AES handle; 0 for a dialog */
 	bool dialog;
+	bool console;             /* the ST screen window (screen.c) */
 	uint16_t kind;
 	struct grect cur;         /* border rectangle, screen coordinates */
 	struct grect prev, full;
@@ -88,12 +89,21 @@ void wl_wait(int timeout_ms);
 void wl_menu_set(void);          /* send the current menu tree */
 void wl_menu_activate(void);
 uint32_t now_ms32(void);
+/* Where the pointer is over window w, in its surface's coordinates. */
+bool wl_pointer_in(const struct gwindow *w, double *x, double *y);
+void wl_cursor_update(void);     /* after screen_hides_cursor() changes */
+bool screen_hides_cursor(void);  /* screen.c */
+struct gwindow *screen_window(void);          /* the ST screen, or NULL */
+/* A borderless window over the whole screen, opened by a program that
+ * then draws on the screen itself, is not shown: the ST screen is. */
+bool screen_absorbs(const struct gwindow *w);
 
 /* Pointer and keyboard state, in screen coordinates. */
 extern int mouse_x, mouse_y, mouse_buttons, kbd_state;
 
 /* ---- input events queued for the AES ---- */
-enum gem_ev_type { GEV_MSG, GEV_KEY, GEV_BUTTON };
+enum gem_ev_type { GEV_MSG, GEV_KEY, GEV_BUTTON, GEV_WHEEL };
+extern bool gem_wheel_wanted;   /* a dialog takes the wheel (clicks: -1 up, 1 down) */
 struct gem_ev {
 	enum gem_ev_type type;
 	int16_t msg[8];
@@ -105,6 +115,8 @@ struct gem_ev {
 void gem_post(const struct gem_ev *e);
 void gem_post_msg(int type, int handle, int x, int y, int w, int h);
 bool gem_peek(enum gem_ev_type type, struct gem_ev *out, bool remove);
+void gem_queue_stash(void);      /* set pending input aside ... */
+void gem_queue_unstash(void);    /* ... and put it back */
 
 /* ---- vdi.c ---- */
 void vdi_call(uint32_t pb);
@@ -128,6 +140,7 @@ cairo_pattern_t *vdi_fill_pattern(int interior, int style, double r,
 /* ---- aes.c ---- */
 void aes_call(uint32_t pb);
 void aes_reset(void);
+bool aes_app_inited(void);      /* has the program called appl_init? */
 struct gwindow *window_by_handle(int h);
 struct gwindow *top_window(void);
 extern struct gwindow *redraw_hint;   /* window last sent WM_REDRAW */
@@ -144,6 +157,7 @@ void objc_offset(uint32_t tree, int obj, int *x, int *y);
 void objc_change(uint32_t tree, int obj, struct grect clip, int state, bool redraw);
 int16_t form_do(uint32_t tree, int edit);
 int16_t form_alert(int def, const char *spec);
+extern int alert_bombs;    /* bombs to show in the next alert */
 void form_center(uint32_t tree, struct grect *r);
 int16_t rsrc_load(const char *name, uint32_t global);
 int32_t rsrc_gaddr(int type, int index, uint32_t global);

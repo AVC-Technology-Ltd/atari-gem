@@ -3,11 +3,15 @@
 # SPDX-License-Identifier: MIT
 #
 # Runs GEMTEST.PRG under gemrun on a headless GEM Desktop: it opens a
-# window, puts up its menus and draws, then quits by itself.
-# usage: run-gem-test.sh path/to/gemdesk path/to/gemrun
+# window, puts up its menus and draws, then quits by itself, and FONTS.PRG,
+# which checks and draws the VDI's fonts. With
+# gem-pointer to type keys, also tries the file selector, and runs SCRTEST.PRG and COLOUR.PRG in the ST
+# screen window (gemrun -w), and checks a second copy is refused.
+# usage: run-gem-test.sh path/to/gemdesk path/to/gemrun [path/to/gem-pointer]
 set -u
 GEMDESK=${1:?usage: run-gem-test.sh gemdesk gemrun}
 GEMRUN=${2:?usage: run-gem-test.sh gemdesk gemrun}
+GEMPTR=${3:-}
 HERE=$(cd "$(dirname "$0")" && pwd)
 WORK=$(mktemp -d)
 export XDG_RUNTIME_DIR="$WORK/run" HOME="$WORK/home"
@@ -37,3 +41,99 @@ if [ $code -ne 0 ] || ! printf '%s' "$out" | grep -q "GEM TEST OK"; then
 	exit 1
 fi
 echo "ok   GEM window, menus and drawing on the desktop"
+
+out=$(timeout 30 "$GEMRUN" "$WORK/GEMTEST.PRG" EMBED 2>&1); code=$?
+if [ $code -ne 0 ] || ! printf '%s' "$out" | grep -q "EMBED OK" ||
+		! printf '%s' "$out" | grep -q "USERDEF OK" ||
+		! printf '%s' "$out" | grep -q "KEYBD OK"; then
+	echo "FAIL resource built into a program: exit code $code"
+	echo "$out"
+	exit 1
+fi
+echo "ok   trees built into a program, USERDEF objects and form_keybd"
+
+cp "$HERE/FONTS.PRG" "$WORK/"
+out=$(timeout 30 "$GEMRUN" "$WORK/FONTS.PRG" AUTO 2>&1); code=$?
+if [ $code -ne 0 ] || ! printf '%s' "$out" | grep -q "FONTS OK"; then
+	echo "FAIL GEM fonts: exit code $code"
+	echo "$out"
+	exit 1
+fi
+echo "ok   GEM fonts: GDOS faces, sizes, effects, rotation and metrics"
+
+[ -n "$GEMPTR" ] || exit 0
+
+# press: click the middle of the screen (the new window) and type a key;
+# headless, the first key can go missing, so it is sent twice
+press() {
+	"$GEMPTR" abs 640 360 click >/dev/null 2>&1
+	sleep 0.3
+	"$GEMPTR" key "$1" >/dev/null 2>&1
+	sleep 0.2
+	"$GEMPTR" key "$1" >/dev/null 2>&1
+}
+
+# wait_exit PID SECONDS: its exit code, or 124 if still running
+wait_exit() {
+	for i in $(seq $(($2 * 10))); do
+		if ! kill -0 "$1" 2>/dev/null; then
+			wait "$1"
+			return $?
+		fi
+		sleep 0.1
+	done
+	kill "$1" 2>/dev/null
+	return 124
+}
+
+"$GEMRUN" "$WORK/GEMTEST.PRG" FSEL >"$WORK/fsel.log" 2>&1 &
+fsel=$!
+sleep 2
+"$GEMPTR" key right >/dev/null 2>&1    # headless, the first key can go missing
+"$GEMPTR" key right >/dev/null 2>&1
+for k in f o n t s . p r g enter; do
+	"$GEMPTR" key $k >/dev/null 2>&1
+	sleep 0.05
+done
+wait_exit $fsel 10; code=$?
+if [ $code -ne 0 ] || ! grep -q 'FSEL C:.\*\.PRG FONTS\.PRG OK' "$WORK/fsel.log"; then
+	echo "FAIL file selector: exit code $code"
+	cat "$WORK/fsel.log"
+	exit 1
+fi
+echo "ok   the file selector, typed into"
+
+cp "$HERE/DEMO.MSA" "$WORK/"
+"$GEMRUN" -w -a "$WORK/DEMO.MSA" "$HERE/SCRTEST.PRG" >"$WORK/scr.log" 2>&1 &
+scr=$!
+sleep 2
+press x
+wait_exit $scr 10; code=$?
+if [ $code -ne 0 ]; then
+	echo "FAIL screen window: SCRTEST.PRG exit code $code"
+	cat "$WORK/scr.log"
+	exit 1
+fi
+echo "ok   a TOS program's screen in a window, with keys"
+
+cp "$HERE/COLOUR.PRG" "$WORK/"
+"$GEMRUN" -w "$WORK/COLOUR.PRG" >"$WORK/col.log" 2>&1 &
+col=$!
+sleep 2
+out=$(timeout 10 "$GEMRUN" -w "$WORK/COLOUR.PRG" 2>&1); code=$?
+if [ $code -ne 3 ] || ! printf '%s' "$out" | grep -q "already running"; then
+	echo "FAIL second copy: exit code $code"
+	echo "$out"
+	exit 1
+fi
+echo "ok   a second copy of a running program is refused"
+"$GEMPTR" abs 700 400 >/dev/null 2>&1
+sleep 0.3
+press x
+wait_exit $col 10; code=$?
+if [ $code -ne 0 ]; then
+	echo "FAIL colour screen: COLOUR.PRG exit code $code"
+	cat "$WORK/col.log"
+	exit 1
+fi
+echo "ok   low resolution, palette, mouse and VBL in the screen window"

@@ -1114,6 +1114,16 @@ void m68k_pulse_bus_error(void)
 	m68ki_exception_bus_error();
 }
 
+/* gemrun: a bus error for an access to `address`, from inside a memory
+ * callback, with the access recorded in the frame as a 68000 does. */
+void m68k_pulse_bus_error_at(unsigned int address, int write)
+{
+	m68ki_aerr_address = address;
+	m68ki_aerr_write_mode = write ? MODE_WRITE : MODE_READ;
+	m68ki_aerr_fc = FLAG_S | m68ki_get_address_space();
+	m68ki_exception_bus_error();
+}
+
 /* Pulse the RESET line on the CPU */
 void m68k_pulse_reset(void)
 {

@@ -17,6 +17,23 @@
 
 static bool out_tty, in_tty, raw_on;
 static struct termios saved;
+bool screen_window_mode;
+
+#ifndef HAVE_GEM
+/* Without GEM there are no windows: everything stays on the terminal. */
+bool screen_putc(uint8_t c) { (void)c; return false; }
+bool screen_key(uint32_t *key, int timeout_ms) { (void)key; (void)timeout_ms; return false; }
+int screen_shift_state(void) { return 0; }
+void screen_set_rez(int rez) { if (rez >= 0 && rez <= 2) M.rez = rez; }
+void screen_window_closed(void) {}
+bool wl_present(void) { return false; }
+void gem_idle(void) {}
+bool gem_stuck_alert(const char *name, unsigned secs) { (void)name; (void)secs; return false; }
+void gem_crash_alert(const char *name, int bombs, const char *what, uint32_t pc)
+{
+	(void)name; (void)bombs; (void)what; (void)pc;
+}
+#endif
 
 /* Atari ST characters 0x80-0xFF. */
 const char *const atari_utf8[128] = {
@@ -108,6 +125,8 @@ static void vt52(uint8_t c)
 
 void con_out(uint8_t c)
 {
+	if (screen_window_mode && screen_putc(c))
+		return;
 	if (esc_state == 27) {
 		esc_state = 0;
 		vt52(c);
@@ -273,12 +292,32 @@ bool con_in_ready(void)
 	con_flush();
 	if (npending)
 		return true;
+	if (screen_window_mode && !in_tty) {
+		uint32_t k;
+		if (screen_key(&k, 0)) {
+			pending[npending++] = k;
+			return true;
+		}
+		if (wl_present())
+			return false;
+	}
 	return fetch_key(0);
 }
 
 uint32_t con_in(void)
 {
 	con_flush();
+	if (screen_window_mode && !in_tty && !npending) {
+		uint32_t k;
+		while (M.running && !npending) {
+			if (screen_key(&k, -1))
+				pending[npending++] = k;
+			else if (!wl_present())
+				break;
+		}
+		if (!M.running)
+			return 0;
+	}
 	while (!npending) {
 		if (!M.running)
 			return 0;

@@ -4,8 +4,12 @@ The Motorola 680x0 CPU emulator by Karl Stenerud, from
 https://github.com/kstenerud/Musashi at the commit in `UPSTREAM-COMMIT`.
 gemrun uses it to run Atari ST programs (see `docs/TOS-PROGRAMS.md`).
 
-The files here are unchanged from upstream. Only the files needed to build
-are kept (the test suites and examples are left out). gemrun's settings are
+The files here are as upstream, with one change: bus errors. Upstream only
+stacks the 68010's bus error frame; gemrun needs the 68000's (the same
+short frame as an address error), and a way to raise one for a given
+address from a memory callback, `m68k_pulse_bus_error_at()`. Both are
+marked "gemrun" in `m68kcpu.h`, `m68kcpu.c` and `m68k.h`. Only the files
+needed to build are kept (the test suites and examples are left out). gemrun's settings are
 in `src/tos/musashi_conf.h`, which Musashi reads instead of `m68kconf.h`
 through its `MUSASHI_CNF` define; `m68kconf.h` is kept for its defaults.
 `m68kops.c` and `m68kops.h` are generated from `m68k_in.c` by `m68kmake`

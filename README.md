@@ -45,10 +45,25 @@ artwork, fonts or other assets are used.
 `gemrun` runs Atari ST programs on the 68000 emulator Musashi, with TOS
 and GEM themselves rewritten in C, so no Atari ROM is needed. TOS programs
 (`.TOS`, `.TTP`) run in a terminal; GEM programs (`.PRG`, `.APP`) open
-their windows on the desktop and put their menus on its menu bar.
+their windows on the desktop and put their menus on its menu bar. A `.PRG`
+that is not a GEM program, such as a utility with a text screen or a game
+that draws its own screen, gets the ST's screen in a window, in low,
+medium or high resolution, with its keys and mouse. Programs that stop
+responding get an alert to quit them, and each program runs once.
 Double-click one on the desk, or run `gemrun PROGRAM.PRG`. Floppy disk images
 (`.ST`, `.MSA`, `.DIM`) open like disks, and programs on them see drive A:. Details:
 [docs/TOS-PROGRAMS.md](docs/TOS-PROGRAMS.md).
+
+### Control Panel
+
+Desk → Control Panel… opens Atari's XControl panel, which loads CPX
+modules. Two come with it: **GEM Desktop** (desk colour, sort order, view
+and hover menus, applied as you change them) and **Clock**. Other CPX files
+can be dropped into `~/.config/gemdesk/panel/CPX`, and double-clicking a
+`.CPX` file opens it on its own. Details:
+[docs/CONTROL-PANEL.md](docs/CONTROL-PANEL.md).
+
+![The Control Panel](docs/screenshots/control-panel.png)
 
 ### Keys
 
@@ -146,7 +161,10 @@ Other files read at start-up:
 | `src/floppy.c` | Atari floppy images (.ST, .MSA, .DIM) and their FAT12 files |
 | `src/disks.c` | Opening floppy images on the desk |
 | `src/gemdisk.c` | gemdisk: list, extract, store or make floppy images |
-| `src/tos/gem/` | gemrun's GEM: AES, VDI and its Wayland windows |
+| `src/tos/gem/` | gemrun's GEM: AES, VDI and its Wayland windows; `screen.c` is the ST screen window |
+| `src/control.c` | Opening the Control Panel; taking up settings it changes |
+| `atari/` | The Control Panel and its CPX modules, Atari programs built with `atari/build.sh` |
+| `src/runlock.h` | One copy of each Atari program at a time |
 | `protocols/` | Wayland protocol for GEM programs' menus on the menu bar |
 | `third_party/musashi/` | The Musashi 68000 emulator (MIT) |
 | `tools/gem-pointer.c` | Drives the pointer and keyboard for headless tests and screenshots |
@@ -164,8 +182,9 @@ grim shot.png
 - **Tested here, not yet on a Pi.** Development used wlroots 0.17 with the
   headless backend; the wlroots 0.18 code paths were checked against 0.18
   headers but not run. The first real-hardware run may need fixes.
-- Atari GEM support is new: simple GEM programs run, but fonts, the file
-  selector and programs that draw straight to the screen are still to come.
+- Atari GEM support is new: simple GEM programs run, with GDOS-style
+  fonts and a full file selector, but Line-A drawing is still to come.
+  Games that drive the sound chip, timers or keyboard hardware directly need Hatari.
 - No Xwayland, so X11-only apps do not start.
 - No layer-shell, so panels, docks and on-screen keyboards from other
   projects do not appear.
