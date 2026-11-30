@@ -597,6 +597,8 @@ static void crash(int vector)
 			r == M68K_REG_A0 ? " /" : " ", r < M68K_REG_A0 ? 'D' : 'A', r & 7,
 			m68k_get_reg(NULL, (m68k_register_t)r));
 	tos_log("  registers:%s USP=%08X", regs, m68k_get_reg(NULL, M68K_REG_USP));
+	if (M.needs)
+		tos_log("  it seems to need %s, which gemrun does not emulate", M.needs);
 	history_dump("the crash");
 	gem_crash_alert(gemrun_program_name(), vector, crash_names[vector - 2], pc);
 	machine_exit(-vector);

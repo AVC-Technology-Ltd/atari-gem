@@ -28,6 +28,9 @@ expect "hello" 0 $code "$out" "Hello, Atari world!"
 out=$("$GEMRUN" "$WORK/CRASH.TOS" </dev/null 2>&1); code=$?
 expect "crash gives 5 bombs" 251 $code "$out" "5 bombs (division by zero)"
 
+out=$("$GEMRUN" "$WORK/FALCON.TOS" </dev/null 2>&1); code=$?
+expect "a Falcon program's crash says it needs a Falcon" 248 $code "$out" "need an Atari Falcon"
+
 out=$(echo q | "$GEMRUN" "$HERE/SCRTEST.PRG" J 2>&1); code=$?
 expect "a jump to no memory is a bus error" 254 $code "$out" "2 bombs (bus error) at \$9000F6"
 

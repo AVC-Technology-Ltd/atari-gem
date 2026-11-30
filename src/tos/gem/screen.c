@@ -582,8 +582,13 @@ void gem_crash_alert(const char *name, int bombs, const char *what, uint32_t pc)
 	if (!wl_connected() || !M.running)
 		return;
 	char spec[300];
-	snprintf(spec, sizeof(spec), "[3][%.40s has crashed:|%s at $%06X.][OK]",
-		name, what, pc);
+	if (M.needs)
+		snprintf(spec, sizeof(spec), "[3][%.40s has crashed:|%s at $%06X.|"
+			"It seems to need %s,|which gemrun does not emulate.][OK]",
+			name, what, pc, M.needs);
+	else
+		snprintf(spec, sizeof(spec), "[3][%.40s has crashed:|%s at $%06X.][OK]",
+			name, what, pc);
 	alert_bombs = bombs;    /* drawn as bombs, as the ST showed them */
 	gem_queue_stash();
 	form_alert(1, spec);

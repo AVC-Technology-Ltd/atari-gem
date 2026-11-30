@@ -235,8 +235,16 @@ int32_t xbios_call(void)
 	case 39: return 0;                         /* Puntaes */
 	case 64: return 0;                         /* Blitmode: no blitter */
 	default:
-		if (M.trace)
+		/* Videl, DSP and sound DMA calls: a Falcon program. Many check
+		 * the answer and carry on, so only remember it, for the crash
+		 * alert if the program then falls over. */
+		if (fn >= 88 && fn <= 141) {
+			if (!M.needs)
+				tos_log("XBIOS %d is an Atari Falcon call; gemrun is an ST", fn);
+			M.needs = "an Atari Falcon";
+		} else if (M.trace) {
 			tos_log("XBIOS function %d is not supported yet", fn);
+		}
 		return fn; /* what TOS does for calls it does not know */
 	}
 }

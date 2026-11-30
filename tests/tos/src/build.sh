@@ -28,7 +28,7 @@ link() {
 	python3 ./mkprg.py "$tmp/$name.0.bin" "$tmp/$name.0x1000000.bin" $bss "../$name"
 }
 
-for s in crt0.S hello.S crash.S; do
+for s in crt0.S hello.S crash.S falcon.S; do
 	$CC $CFLAGS -Wa,--noexecstack -c -o "$tmp/${s%.S}.o" "$s"
 done
 for c in tostest.c greet.c gemtest.c save.c scrtest.c colour.c fonts.c; do
@@ -36,6 +36,7 @@ for c in tostest.c greet.c gemtest.c save.c scrtest.c colour.c fonts.c; do
 done
 link HELLO.TOS "$tmp/hello.o"
 link CRASH.TOS "$tmp/crash.o"
+link FALCON.TOS "$tmp/falcon.o"
 link TOSTEST.TOS "$tmp/crt0.o" "$tmp/tostest.o"
 link GREET.TOS "$tmp/crt0.o" "$tmp/greet.o"
 link SAVE.TOS "$tmp/crt0.o" "$tmp/save.o"
