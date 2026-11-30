@@ -325,18 +325,23 @@ static void evnt(const struct evspec *s, struct evresult *r)
 			r->kstate = e.kstate;
 		}
 		if (!(r->which) && (s->flags & MU_BUTTON)) {
+			/* bit 8 of the clicks asks for any state but the one given */
+			bool negate = s->clicks & 0x100;
+			int clicks = s->clicks & 0xFF;
 			while (gem_peek(GEV_BUTTON, &e, true)) {
-				if ((e.buttons & s->mask) == (s->state & s->mask)) {
+				bool match = (e.buttons & s->mask) == (s->state & s->mask);
+				if (match != negate) {
 					r->which |= MU_BUTTON;
-					r->clicks = s->clicks > 1 ? e.clicks : 1;
+					r->clicks = clicks > 1 ? e.clicks : 1;
 					r->mx = e.x;
 					r->my = e.y;
 					break;
 				}
 			}
-			if (!r->which && (s->state & s->mask) == 0 && (mouse_buttons & s->mask) == 0 &&
+			bool now = (mouse_buttons & s->mask) == (s->state & s->mask);
+			if (!r->which && (negate ? !now : (now && (s->state & s->mask) == 0)) &&
 					!gem_peek(GEV_BUTTON, NULL, false)) {
-				r->which |= MU_BUTTON; /* waiting for a release that happened */
+				r->which |= MU_BUTTON; /* the buttons are already so */
 				r->clicks = 1;
 			}
 		}

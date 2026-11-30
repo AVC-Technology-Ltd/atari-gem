@@ -148,6 +148,8 @@ int main(void)
 	check(streq(buf, "gemrun"), "file holds what was written");
 	check(Fseek(0L, (short)h, 2) == 6, "Fseek to the end");
 	check(Fseek(10L, (short)h, 0) < 0, "Fseek past the end fails");
+	Fseek(0L, (short)h, 0);
+	check(Fread((short)h, 0xFFFFFFL, buf) == 6, "Fread of $FFFFFF bytes reads the whole file");
 	Fclose((short)h);
 	check(Fopen("NOSUCH.TXT", 0) == -33, "Fopen of a missing file gives EFILNF");
 

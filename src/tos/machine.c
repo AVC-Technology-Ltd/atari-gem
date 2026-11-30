@@ -9,6 +9,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <setjmp.h>
 #include <string.h>
 #include <time.h>
 
@@ -503,6 +504,10 @@ int tos_illegal_hook(int opcode)
 		break;
 	case STUB_CALL_RETURN:
 		break;
+	case STUB_SUB_RETURN:
+		M.sub_done = true;
+		m68k_end_timeslice();
+		break;
 	default:
 		crash(stub - STUB_CRASH + 2);
 		break;
@@ -510,6 +515,64 @@ int tos_illegal_hook(int opcode)
 	M.in_os = was_in_os;
 	M.last_os_ms = now_ms();
 	return 1;
+}
+
+/* Musashi's traps for bus and address errors, set by the m68k_execute
+ * a TOS call came from: a nested run sets them again, so put them back. */
+extern jmp_buf m68ki_aerr_trap, m68ki_bus_error_jmp_buf;
+
+int32_t machine_call(uint32_t func, const void *block, int len)
+{
+	static int depth;
+	if (depth >= 4 || !func || (func & 1))
+		return 0;
+	unsigned int regs[M68K_REG_ISP + 1];
+	static const int saved[] = {M68K_REG_D0, M68K_REG_D1, M68K_REG_D2, M68K_REG_D3,
+		M68K_REG_D4, M68K_REG_D5, M68K_REG_D6, M68K_REG_D7, M68K_REG_A0, M68K_REG_A1,
+		M68K_REG_A2, M68K_REG_A3, M68K_REG_A4, M68K_REG_A5, M68K_REG_A6, M68K_REG_A7,
+		M68K_REG_PC, M68K_REG_SR, M68K_REG_USP, M68K_REG_ISP};
+	int nsaved = (int)(sizeof(saved) / sizeof(saved[0]));
+	for (int i = 0; i < nsaved; i++)
+		regs[i] = m68k_get_reg(NULL, saved[i]);
+	jmp_buf aerr, berr;
+	memcpy(aerr, m68ki_aerr_trap, sizeof(aerr));
+	memcpy(berr, m68ki_bus_error_jmp_buf, sizeof(berr));
+	bool was_in_os = M.in_os, was_done = M.sub_done;
+
+	/* We are in supervisor mode, in a trap: build below its frame. */
+	uint32_t sp = (m68k_get_reg(NULL, M68K_REG_A7) - 64) & ~1u;
+	sp -= (uint32_t)((len + 1) & ~1);
+	uint32_t data = sp;
+	for (int i = 0; i < len; i++)
+		mem_w8(data + (uint32_t)i, ((const uint8_t *)block)[i]);
+	sp -= 4; mem_w32(sp, data);
+	sp -= 4; mem_w32(sp, STUB_ADDR(STUB_SUB_RETURN));
+	m68k_set_reg(M68K_REG_A7, sp);
+	m68k_set_reg(M68K_REG_PC, func);
+
+	depth++;
+	M.in_os = false;
+	M.sub_done = false;
+	uint64_t start = now_ms();
+	while (!M.sub_done && M.running && now_ms() - start < 3000)
+		m68k_execute(20000);
+	if (!M.sub_done && M.running)
+		tos_log("a routine of the program's at $%06X did not return; gave up on it", func);
+	int32_t d0 = (int32_t)m68k_get_reg(NULL, M68K_REG_D0);
+	depth--;
+
+	M.in_os = was_in_os;
+	M.sub_done = was_done;
+	memcpy(m68ki_aerr_trap, aerr, sizeof(aerr));
+	memcpy(m68ki_bus_error_jmp_buf, berr, sizeof(berr));
+	/* SR first: setting it may swap A7 between the stack pointers. */
+	for (int i = nsaved - 1; i >= 0; i--)
+		if (saved[i] == M68K_REG_SR)
+			m68k_set_reg(M68K_REG_SR, regs[i]);
+	for (int i = 0; i < nsaved; i++)
+		if (saved[i] != M68K_REG_SR)
+			m68k_set_reg(saved[i], regs[i]);
+	return d0;
 }
 
 static void start_program(uint32_t bp, uint32_t ssp_top)

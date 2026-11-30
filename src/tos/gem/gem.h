@@ -102,7 +102,8 @@ bool screen_absorbs(const struct gwindow *w);
 extern int mouse_x, mouse_y, mouse_buttons, kbd_state;
 
 /* ---- input events queued for the AES ---- */
-enum gem_ev_type { GEV_MSG, GEV_KEY, GEV_BUTTON };
+enum gem_ev_type { GEV_MSG, GEV_KEY, GEV_BUTTON, GEV_WHEEL };
+extern bool gem_wheel_wanted;   /* a dialog takes the wheel (clicks: -1 up, 1 down) */
 struct gem_ev {
 	enum gem_ev_type type;
 	int16_t msg[8];

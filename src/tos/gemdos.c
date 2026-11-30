@@ -296,6 +296,15 @@ static int32_t fopen_call(uint32_t name, int mode, bool create)
 	return h;
 }
 
+/* A transfer cut short at the end of RAM, rather than refused. */
+static uint32_t clamp_to_ram(uint32_t buf, uint32_t count)
+{
+	buf &= 0xFFFFFF;
+	if (buf >= M.ram_size)
+		return count;          /* mem_ptr decides */
+	return count > M.ram_size - buf ? M.ram_size - buf : count;
+}
+
 static int32_t fread_call(int16_t h, uint32_t count, uint32_t buf)
 {
 	struct handle *hd = get_handle(h);
@@ -304,6 +313,16 @@ static int32_t fread_call(int16_t h, uint32_t count, uint32_t buf)
 	if (hd->kind == H_CON && hd->fd == 0)
 		return read_console(buf, count);
 	if (hd->kind != H_FILE)
+		return 0;
+	/* Programs ask for more than there is to read the whole file in one
+	 * go (Fread(h, $FFFFFF, buf)): TOS reads what is left. So read no
+	 * more than is left, nor past the end of memory. */
+	struct stat st;
+	off_t at = lseek(hd->fd, 0, SEEK_CUR);
+	if (fstat(hd->fd, &st) == 0 && S_ISREG(st.st_mode) && at >= 0)
+		count = st.st_size - at < (off_t)count ? (uint32_t)(st.st_size > at ? st.st_size - at : 0) : count;
+	count = clamp_to_ram(buf, count);
+	if (!count)
 		return 0;
 	uint8_t *p = mem_ptr(buf, count);
 	if (!p)
@@ -317,6 +336,9 @@ static int32_t fwrite_call(int16_t h, uint32_t count, uint32_t buf)
 	struct handle *hd = get_handle(h);
 	if (!hd)
 		return EIHNDL;
+	count = clamp_to_ram(buf, count);
+	if (!count)
+		return 0;
 	uint8_t *p = mem_ptr(buf, count);
 	if (!p)
 		return E_RANGE;
@@ -775,11 +797,27 @@ static const char *gemdos_name(int fn)
 	return "?";
 }
 
+static int32_t gemdos_do(void);
+
+/* With -t, each call with its argument words and what it gave back, so a
+ * program's own reckoning (buffer sizes and so on) can be followed. */
 int32_t gemdos_call(void)
 {
 	int fn = arg_w(0);
-	if (M.trace)
-		tos_log("GEMDOS $%02X %s", fn, gemdos_name(fn));
+	if (!M.trace)
+		return gemdos_do();
+	char args[64] = "";
+	for (int i = 1; i <= 6; i++)
+		snprintf(args + strlen(args), sizeof(args) - strlen(args), " %04X", arg_w(2 * i));
+	tos_log("GEMDOS $%02X %s:%s", fn, gemdos_name(fn), args);
+	int32_t r = gemdos_do();
+	tos_log("  -> $%08X (%d)", (uint32_t)r, r);
+	return r;
+}
+
+static int32_t gemdos_do(void)
+{
+	int fn = arg_w(0);
 	char buf[PATH_MAX];
 
 	switch (fn) {
