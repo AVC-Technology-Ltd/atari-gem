@@ -45,7 +45,8 @@ echo "ok   GEM window, menus and drawing on the desktop"
 out=$(timeout 30 "$GEMRUN" "$WORK/GEMTEST.PRG" EMBED 2>&1); code=$?
 if [ $code -ne 0 ] || ! printf '%s' "$out" | grep -q "EMBED OK" ||
 		! printf '%s' "$out" | grep -q "USERDEF OK" ||
-		! printf '%s' "$out" | grep -q "KEYBD OK"; then
+		! printf '%s' "$out" | grep -q "KEYBD OK" ||
+		! printf '%s' "$out" | grep -q "ERASE OK"; then
 	echo "FAIL resource built into a program: exit code $code"
 	echo "$out"
 	exit 1

@@ -371,8 +371,19 @@ cairo_pattern_t *vdi_fill_pattern(int interior, int style, double r, double g, d
 static void fill_path(cairo_t *cr)
 {
 	if (cur->fill_int == 0) {
-		cairo_new_path(cr);
-		return; /* hollow */
+		/* Hollow is a pattern with no bits set: replace mode paints the
+		 * background colour (games erase this way), reverse transparent
+		 * the fill colour, and the other modes leave the screen alone. */
+		if (cur->wrmode != 1 && cur->wrmode != 4) {
+			cairo_new_path(cr);
+			return;
+		}
+		cairo_save(cr);
+		cairo_clip(cr);
+		set_color(cr, cur->wrmode == 1 ? 0 : cur->fill_color);
+		cairo_paint(cr);
+		cairo_restore(cr);
+		return;
 	}
 	cairo_save(cr);
 	cairo_clip(cr);
