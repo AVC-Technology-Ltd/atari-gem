@@ -52,6 +52,63 @@ static void test_kinds(void)
 	CHECK(fs_kind_for_name("noext", false, false) == KIND_FILE);
 }
 
+static void write_file(const char *dir, const char *name, const void *data,
+		size_t len, mode_t mode)
+{
+	char p[1024];
+	snprintf(p, sizeof(p), "%s/%s", dir, name);
+	FILE *f = fopen(p, "wb");
+	if (f) {
+		fwrite(data, 1, len, f);
+		fclose(f);
+	}
+	chmod(p, mode);
+}
+
+static void test_programs(void)
+{
+	char dir[] = "/tmp/gemdesk-prog-XXXXXX";
+	if (!mkdtemp(dir)) {
+		failures++;
+		return;
+	}
+	write_file(dir, "script", "#!/bin/sh\necho hi\n", 18, 0755);
+	write_file(dir, "elf", "\x7f" "ELF\x02\x01", 6, 0755);
+	/* a readme with the execute bit, as every file on /mnt/c has */
+	write_file(dir, "beam.me", "  (o)  readme\n", 14, 0777);
+	write_file(dir, "blob", "\x01\x00\x02", 3, 0777);
+	char p[1024];
+	snprintf(p, sizeof(p), "%s/script", dir);
+	CHECK(fs_is_native_program(p));
+	snprintf(p, sizeof(p), "%s/elf", dir);
+	CHECK(fs_is_native_program(p));
+	snprintf(p, sizeof(p), "%s/beam.me", dir);
+	CHECK(!fs_is_native_program(p));
+	CHECK(fs_looks_like_text(p));
+	snprintf(p, sizeof(p), "%s/blob", dir);
+	CHECK(!fs_is_native_program(p));
+	CHECK(!fs_looks_like_text(p));
+	CHECK(!fs_is_native_program(dir));
+
+	struct fs_list list = {0};
+	CHECK(fs_list_dir(dir, &list, false) == 0);
+	for (int i = 0; i < list.n; i++) {
+		const char *n = list.items[i].name;
+		enum fs_kind k = list.items[i].kind;
+		if (!strcmp(n, "script") || !strcmp(n, "elf"))
+			CHECK(k == KIND_APP);
+		else
+			CHECK(k == KIND_FILE);
+	}
+	fs_list_free(&list);
+	const char *names[] = {"script", "elf", "beam.me", "blob"};
+	for (int i = 0; i < 4; i++) {
+		snprintf(p, sizeof(p), "%s/%s", dir, names[i]);
+		unlink(p);
+	}
+	rmdir(dir);
+}
+
 static void test_sizes(void)
 {
 	char b[32];
@@ -191,6 +248,7 @@ static void test_mounts(void)
 int main(void)
 {
 	test_kinds();
+	test_programs();
 	test_sizes();
 	test_paths();
 	test_exec_clean();

@@ -60,6 +60,12 @@ struct fs_mount {
 
 enum fs_kind fs_kind_for_name(const char *name, bool is_dir, bool executable);
 const char *fs_kind_name(enum fs_kind kind);
+/* True if the file starts like a Linux program: an ELF header or a "#!" line.
+ * The execute bit alone isn't enough, because on Windows drives under WSL
+ * (and some other mounts) every file has it. */
+bool fs_is_native_program(const char *path);
+/* True if the start of the file has no NUL bytes, so it reads as text. */
+bool fs_looks_like_text(const char *path);
 
 int fs_list_dir(const char *path, struct fs_list *out, bool show_hidden);
 void fs_list_sort(struct fs_list *list, enum sort_key key);
