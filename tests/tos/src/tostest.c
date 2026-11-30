@@ -155,6 +155,65 @@ static long dma_status(void)
 	return (r[0x01] & 1) | (at != dma_from ? 0x10000 : 0);
 }
 
+/* Timer C's etv_timer, the VBL queue, and a $70 handler of the program's
+ * own that chains to the old one, as music players and games hook them. */
+volatile long timer_count, queue_count, vbl70_count, timer_ms;
+long old70, old_timer, *queue_slot;
+static void count_queue(void) { queue_count++; }
+extern void count_timer(void), vbl70(void);
+/* etv_timer gets a 16 bit word on the stack, which C here cannot take. */
+__asm__(".globl count_timer\n"
+	"count_timer:\n"
+	"	addq.l #1,timer_count\n"
+	"	move.w 4(%sp),timer_ms+2\n"
+	"	rts\n"
+	".globl vbl70\n"
+	"vbl70:\n"
+	"	addq.l #1,vbl70_count\n"
+	"	move.l old70,-(%sp)\n"
+	"	rts\n");
+
+/* Supervisor mode. Gives the number of VBL queue slots. */
+static long hooks_on(void)
+{
+	old_timer = *(long *)0x400;
+	*(long *)0x400 = (long)count_timer;
+	long *q = *(long **)0x456;
+	short n = *(short *)0x454;
+	for (short i = 0; i < n; i++)
+		if (!q[i]) {
+			q[i] = (long)count_queue;
+			queue_slot = &q[i];
+			break;
+		}
+	old70 = *(long *)0x70;
+	*(long *)0x70 = (long)vbl70;
+	return n;
+}
+
+static long hooks_off(void)
+{
+	*(long *)0x400 = old_timer;
+	*(long *)0x70 = old70;
+	if (queue_slot)
+		*queue_slot = 0;
+	return 0;
+}
+
+/* "timer": count ticks while waiting inside Cconin for a key. */
+static int timer_wait(void)
+{
+	Supexec(hooks_on);
+	Cconin();
+	Supexec(hooks_off);
+	puts_("ticks while waiting for a key: ");
+	put_dec(timer_count);
+	puts_(" timer, ");
+	put_dec(queue_count);
+	puts_(" VBL\r\n");
+	return timer_count >= 5 && queue_count >= 5 ? 0 : 1;
+}
+
 static int child(void)
 {
 	puts_("child: running, returning 42\r\n");
@@ -166,6 +225,8 @@ int main(void)
 	char *cmd = _basepage + 0x80;
 	if (cmd[0] >= 5 && streq(cmd + 1, "child"))
 		return child();
+	if (cmd[0] >= 5 && streq(cmd + 1, "timer"))
+		return timer_wait();
 
 	puts_("Hello from the 68000!\r\n");
 	puts_("command line: \"");
@@ -285,8 +346,18 @@ int main(void)
 		Vsync();
 	check((Supexec(dma_status) & 1) == 0, "and stops at its end");
 
+	/* Interrupt routines, 50 times a second. */
+	check(Supexec(hooks_on) == 8, "the VBL queue has 8 slots");
+	for (int i = 0; i < 100 && (timer_count < 3 || queue_count < 3 || vbl70_count < 3); i++)
+		Vsync();
+	Supexec(hooks_off);
+	check(timer_count >= 3, "etv_timer is called");
+	check(timer_ms == 20, "with 20 ms each time");
+	check(vbl70_count >= 3, "a $70 handler of the program's runs");
+	check(queue_count >= 3, "and the VBL queue runs when it chains to the old one");
+
 	/* Processes */
-	char tail[8] = {5, 'c', 'h', 'i', 'l', 'd', 0};
+	char tail[8] __attribute__((aligned(4))) = {5, 'c', 'h', 'i', 'l', 'd', 0};
 	check(Pexec(0, "TOSTEST.TOS", tail, 0L) == 42, "Pexec runs a child that returns 42");
 	check(Super(1L) == 0, "still in user mode after the child");
 

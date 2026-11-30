@@ -314,12 +314,33 @@ static void usage(FILE *f)
 "  -V, --version  show the version\n", f);
 }
 
-static void on_signal(int sig)
+/* Ctrl+C, kill or a closed terminal: stop the program and let main save
+ * the disks, outside the handler (none of that is safe in one). A program
+ * stuck somewhere that does not notice gets 3 seconds, then gemrun quits
+ * without saving; so does a second signal. */
+static volatile sig_atomic_t stop_signal;
+
+static void stop_now(int sig)
 {
-	console_restore();
-	disks_close();
+	console_restore_now();
 	signal(sig, SIG_DFL);
 	raise(sig);
+}
+
+static void on_alarm(int sig)
+{
+	(void)sig;
+	stop_now(stop_signal);
+}
+
+static void on_signal(int sig)
+{
+	if (stop_signal)
+		stop_now(sig);
+	stop_signal = sig;
+	M.running = false;
+	signal(SIGALRM, on_alarm);
+	alarm(3);
 }
 
 int main(int argc, char **argv)
@@ -515,5 +536,11 @@ int main(int argc, char **argv)
 	int code = machine_run_program((uint32_t)bp);
 	console_restore();
 	machine_free();
+	if (stop_signal) {
+		alarm(0);
+		disks_close();
+		signal(stop_signal, SIG_DFL);
+		raise(stop_signal);
+	}
 	return code & 0xFF;
 }

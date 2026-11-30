@@ -337,6 +337,53 @@ static void build_rom(void)
 	for (size_t i = 0; i < sizeof(ikbd) / sizeof(ikbd[0]); i++)
 		rom_w16(IKBD_ROUTINE + 2u * (uint32_t)i, ikbd[i]);
 
+	/* Timer C at $114, 50 times a second here: call etv_timer with the
+	 * milliseconds since the last call, as TOS does. */
+	static const uint16_t timerc[] = {
+		0x48E7, 0xFFFE,                      /* movem.l d0-a6,-(sp) */
+		0x3F3C, 20,                          /* move.w #20,-(sp) */
+		0x2078, 0x0400,                      /* movea.l etv_timer.w,a0 */
+		0x4E90,                              /* jsr (a0) */
+		0x548F,                              /* addq.l #2,sp */
+		0x4CDF, 0x7FFF,                      /* movem.l (sp)+,d0-a6 */
+		0x4E73,                              /* rte */
+	};
+	for (size_t i = 0; i < sizeof(timerc) / sizeof(timerc[0]); i++)
+		rom_w16(TIMERC_ROUTINE + 2u * (uint32_t)i, timerc[i]);
+
+	/* The vertical blank at $70: unless vblsem says not to, call each
+	 * routine in the VBL queue (nvbls slots at _vblqueue; 0 is empty). */
+	static const uint16_t vbl[] = {
+		0x5378, 0x0452,                      /*  0 subq.w #1,vblsem.w */
+		0x6B28,                              /*  4 bmi.s out */
+		0x48E7, 0xFFFE,                      /*  6 movem.l d0-a6,-(sp) */
+		0x3E38, 0x0454,                      /* 10 move.w nvbls.w,d7 */
+		0x671A,                              /* 14 beq.s done */
+		0x5347,                              /* 16 subq.w #1,d7 */
+		0x2A78, 0x0456,                      /* 18 movea.l _vblqueue.w,a5 */
+		0x205D,                              /* 22 loop: movea.l (a5)+,a0 */
+		0x2008,                              /* 24 move.l a0,d0 */
+		0x670A,                              /* 26 beq.s next */
+		0x48E7, 0x0104,                      /* 28 movem.l d7/a5,-(sp) */
+		0x4E90,                              /* 32 jsr (a0) */
+		0x4CDF, 0x2080,                      /* 34 movem.l (sp)+,d7/a5 */
+		0x51CF, 0xFFEE,                      /* 38 next: dbf d7,loop */
+		0x4CDF, 0x7FFF,                      /* 42 done: movem.l (sp)+,d0-a6 */
+		0x5278, 0x0452,                      /* 46 out: addq.w #1,vblsem.w */
+		0x4E73,                              /* 50 rte */
+	};
+	for (size_t i = 0; i < sizeof(vbl) / sizeof(vbl[0]); i++)
+		rom_w16(VBL_ROUTINE + 2u * (uint32_t)i, vbl[i]);
+
+	/* etv_critic: give the error code back, so the call fails. */
+	static const uint16_t critic[] = {
+		0x302F, 0x0004,                      /* move.w 4(sp),d0 */
+		0x48C0,                              /* ext.l d0 */
+		0x4E75,                              /* rts */
+	};
+	for (size_t i = 0; i < sizeof(critic) / sizeof(critic[0]); i++)
+		rom_w16(CRITIC_ROUTINE + 2u * (uint32_t)i, critic[i]);
+
 	/* OS header, as found at _sysbase. Claims TOS 2.06, which is what
 	 * most late ST software expects; the date is gemrun's own. */
 	uint32_t h = ROM_BASE;
@@ -374,8 +421,16 @@ static void build_low_memory(void)
 	mem_w32(4u * 34, STUB_ADDR(STUB_AES_VDI));
 	mem_w32(4u * 45, STUB_ADDR(STUB_BIOS));
 	mem_w32(4u * 46, STUB_ADDR(STUB_XBIOS));
+	mem_w32(0x70, VBL_ROUTINE);
+	mem_w32(0x114, TIMERC_ROUTINE);
 
 	/* System variables */
+	mem_w32(0x400, RTS_ADDR);       /* etv_timer */
+	mem_w32(0x404, CRITIC_ROUTINE); /* etv_critic */
+	mem_w32(0x408, RTS_ADDR);       /* etv_term */
+	mem_w16(0x452, 1);              /* vblsem: the queue runs */
+	mem_w16(0x454, 8);              /* nvbls */
+	mem_w32(0x456, VBL_QUEUE);      /* _vblqueue, all 8 slots empty */
 	mem_w32(0x420, 0x752019F3);   /* memvalid */
 	mem_w32(0x42E, M.ram_size);   /* phystop */
 	mem_w32(0x432, MEMBOT);       /* _membot */
@@ -679,23 +734,71 @@ int tos_illegal_hook(int opcode)
  * a TOS call came from: a nested run sets them again, so put them back. */
 extern jmp_buf m68ki_aerr_trap, m68ki_bus_error_jmp_buf;
 
+/* Running a routine of the program's from C, in the middle of a TOS call:
+ * keep the CPU as it was, run until the routine returns to the
+ * STUB_SUB_RETURN stub, then put everything back. */
+struct nested {
+	unsigned int regs[M68K_REG_ISP + 1];
+	jmp_buf aerr, berr;
+	bool in_os, done;
+};
+static const int nested_regs[] = {M68K_REG_D0, M68K_REG_D1, M68K_REG_D2, M68K_REG_D3,
+	M68K_REG_D4, M68K_REG_D5, M68K_REG_D6, M68K_REG_D7, M68K_REG_A0, M68K_REG_A1,
+	M68K_REG_A2, M68K_REG_A3, M68K_REG_A4, M68K_REG_A5, M68K_REG_A6, M68K_REG_A7,
+	M68K_REG_PC, M68K_REG_SR, M68K_REG_USP, M68K_REG_ISP};
+#define NESTED_NREGS ((int)(sizeof(nested_regs) / sizeof(nested_regs[0])))
+static int nested_depth;
+
+static void nested_save(struct nested *n)
+{
+	for (int i = 0; i < NESTED_NREGS; i++)
+		n->regs[i] = m68k_get_reg(NULL, nested_regs[i]);
+	memcpy(n->aerr, m68ki_aerr_trap, sizeof(n->aerr));
+	memcpy(n->berr, m68ki_bus_error_jmp_buf, sizeof(n->berr));
+	n->in_os = M.in_os;
+	n->done = M.sub_done;
+}
+
+/* Run from `func` until it returns through the stub; false if it did not
+ * within 3 seconds. */
+static bool nested_run(uint32_t func, const char *what)
+{
+	m68k_set_reg(M68K_REG_PC, func);
+	nested_depth++;
+	M.in_os = false;
+	M.sub_done = false;
+	uint64_t start = now_ms();
+	while (!M.sub_done && M.running && now_ms() - start < 3000)
+		m68k_execute(20000);
+	nested_depth--;
+	if (!M.sub_done && M.running) {
+		tos_log("%s at $%06X did not return; gave up on it", what, func);
+		return false;
+	}
+	return true;
+}
+
+static void nested_restore(const struct nested *n)
+{
+	M.in_os = n->in_os;
+	M.sub_done = n->done;
+	memcpy(m68ki_aerr_trap, n->aerr, sizeof(n->aerr));
+	memcpy(m68ki_bus_error_jmp_buf, n->berr, sizeof(n->berr));
+	/* SR first: setting it may swap A7 between the stack pointers. */
+	for (int i = NESTED_NREGS - 1; i >= 0; i--)
+		if (nested_regs[i] == M68K_REG_SR)
+			m68k_set_reg(M68K_REG_SR, n->regs[i]);
+	for (int i = 0; i < NESTED_NREGS; i++)
+		if (nested_regs[i] != M68K_REG_SR)
+			m68k_set_reg(nested_regs[i], n->regs[i]);
+}
+
 int32_t machine_call(uint32_t func, const void *block, int len)
 {
-	static int depth;
-	if (depth >= 4 || !func || (func & 1))
+	if (nested_depth >= 4 || !func || (func & 1))
 		return 0;
-	unsigned int regs[M68K_REG_ISP + 1];
-	static const int saved[] = {M68K_REG_D0, M68K_REG_D1, M68K_REG_D2, M68K_REG_D3,
-		M68K_REG_D4, M68K_REG_D5, M68K_REG_D6, M68K_REG_D7, M68K_REG_A0, M68K_REG_A1,
-		M68K_REG_A2, M68K_REG_A3, M68K_REG_A4, M68K_REG_A5, M68K_REG_A6, M68K_REG_A7,
-		M68K_REG_PC, M68K_REG_SR, M68K_REG_USP, M68K_REG_ISP};
-	int nsaved = (int)(sizeof(saved) / sizeof(saved[0]));
-	for (int i = 0; i < nsaved; i++)
-		regs[i] = m68k_get_reg(NULL, saved[i]);
-	jmp_buf aerr, berr;
-	memcpy(aerr, m68ki_aerr_trap, sizeof(aerr));
-	memcpy(berr, m68ki_bus_error_jmp_buf, sizeof(berr));
-	bool was_in_os = M.in_os, was_done = M.sub_done;
+	struct nested n;
+	nested_save(&n);
 
 	/* We are in supervisor mode, in a trap: build below its frame. */
 	uint32_t sp = (m68k_get_reg(NULL, M68K_REG_A7) - 64) & ~1u;
@@ -706,31 +809,34 @@ int32_t machine_call(uint32_t func, const void *block, int len)
 	sp -= 4; mem_w32(sp, data);
 	sp -= 4; mem_w32(sp, STUB_ADDR(STUB_SUB_RETURN));
 	m68k_set_reg(M68K_REG_A7, sp);
-	m68k_set_reg(M68K_REG_PC, func);
 
-	depth++;
-	M.in_os = false;
-	M.sub_done = false;
-	uint64_t start = now_ms();
-	while (!M.sub_done && M.running && now_ms() - start < 3000)
-		m68k_execute(20000);
-	if (!M.sub_done && M.running)
-		tos_log("a routine of the program's at $%06X did not return; gave up on it", func);
+	nested_run(func, "a routine of the program's");
 	int32_t d0 = (int32_t)m68k_get_reg(NULL, M68K_REG_D0);
-	depth--;
-
-	M.in_os = was_in_os;
-	M.sub_done = was_done;
-	memcpy(m68ki_aerr_trap, aerr, sizeof(aerr));
-	memcpy(m68ki_bus_error_jmp_buf, berr, sizeof(berr));
-	/* SR first: setting it may swap A7 between the stack pointers. */
-	for (int i = nsaved - 1; i >= 0; i--)
-		if (saved[i] == M68K_REG_SR)
-			m68k_set_reg(M68K_REG_SR, regs[i]);
-	for (int i = 0; i < nsaved; i++)
-		if (saved[i] != M68K_REG_SR)
-			m68k_set_reg(saved[i], regs[i]);
+	nested_restore(&n);
 	return d0;
+}
+
+/* An interrupt taken while a TOS call waits: run its handler to the end
+ * now, its RTE landing on the stub. */
+static void nested_interrupt(uint32_t handler, int level, int vector)
+{
+	uint32_t sr = m68k_get_reg(NULL, M68K_REG_SR);
+	if (nested_depth >= 4 || !handler || (handler & 1) || !(sr & 0x2000) ||
+			(int)((sr >> 8) & 7) >= level)
+		return;
+	struct nested n;
+	nested_save(&n);
+	uint32_t sp = (m68k_get_reg(NULL, M68K_REG_A7) - 64) & ~1u;
+	if (frame_size() == 8) {
+		sp -= 2;
+		mem_w16(sp, (uint16_t)(vector * 4));
+	}
+	sp -= 4; mem_w32(sp, STUB_ADDR(STUB_SUB_RETURN));
+	sp -= 2; mem_w16(sp, (uint16_t)sr);
+	m68k_set_reg(M68K_REG_SR, (sr & ~0x8700u) | (uint32_t)level << 8);
+	m68k_set_reg(M68K_REG_A7, sp);
+	nested_run(handler, vector == 28 ? "the vertical blank handler" : "the timer handler");
+	nested_restore(&n);
 }
 
 static void start_program(uint32_t bp, uint32_t ssp_top)
@@ -807,13 +913,84 @@ bool machine_mouse_packet(uint8_t header, int dx, int dy)
 	return true;
 }
 
-/* 50 times a second, if the program has a vertical blank handler of its
- * own at $70, run it. */
-void machine_vbl(void)
+static void update_clocks(void)
 {
-	uint32_t vec = mem_r32(0x70);
-	if (vec != STUB_ADDR(STUB_TRAP_OTHER) && vec != 0)
-		interrupt(vec, 4, 28);
+	uint32_t hz = machine_hz200();
+	mem_w32(0x4BA, hz);              /* _hz_200 */
+	mem_w32(0x462, hz / 4);          /* _vbclock */
+	mem_w32(0x466, hz / 4);          /* _frclock */
+}
+
+/* Has the program hooked Timer C or the vertical blank? Until it does,
+ * nothing needs to run 50 times a second. */
+static bool wants_ticks(void)
+{
+	if (mem_r32(0x400) != RTS_ADDR || mem_r32(0x70) != VBL_ROUTINE ||
+			mem_r32(0x114) != TIMERC_ROUTINE)
+		return true;
+	int n = (int16_t)mem_r16(0x454);
+	uint32_t q = mem_r32(0x456);
+	if (n > 64)
+		n = 64;
+	for (int i = 0; i < n; i++)
+		if (q + 4u * (uint32_t)i + 3 < M.ram_size && mem_r32(q + 4u * (uint32_t)i))
+			return true;
+	return false;
+}
+
+static bool live_vector(uint32_t v)
+{
+	return v && !(v & 1) && v != STUB_ADDR(STUB_TRAP_OTHER);
+}
+
+static uint64_t next_tick;
+static bool pend_timer, pend_vbl;
+
+void machine_tick(void)
+{
+	update_clocks();
+	uint64_t now = now_ms();
+	if (now >= next_tick) {
+		next_tick = now - next_tick > 100 ? now + 20 : next_tick + 20;
+		if (wants_ticks())
+			pend_timer = pend_vbl = true;
+	}
+	if (!M.running || (!pend_timer && !pend_vbl))
+		return;
+	uint32_t timer = mem_r32(0x114), vbl = mem_r32(0x70);
+	if (!live_vector(timer))
+		pend_timer = false;
+	if (!live_vector(vbl))
+		pend_vbl = false;
+	if (M.in_os) {
+		/* Inside a TOS call that waits: run the handlers here. */
+		if (pend_timer) {
+			pend_timer = false;
+			nested_interrupt(timer, 6, 69);
+		}
+		if (pend_vbl) {
+			pend_vbl = false;
+			nested_interrupt(vbl, 4, 28);
+		}
+	} else if (pend_timer) {
+		/* Between slices: stack an interrupt frame, as the 68000 would.
+		 * The VBL, at a lower level, follows once this one is done. */
+		if (interrupt(timer, 6, 69))
+			pend_timer = false;
+	} else if (interrupt(vbl, 4, 28)) {
+		pend_vbl = false;
+	}
+}
+
+int machine_wait_slice(int timeout_ms)
+{
+	if (!M.running || !wants_ticks())
+		return timeout_ms;
+	uint64_t now = now_ms();
+	int until = next_tick > now ? (int)(next_tick - now) : 0;
+	if (until > 20)
+		until = 20;
+	return timeout_ms < 0 || until < timeout_ms ? until : timeout_ms;
 }
 
 /* Between slices of 68000 time: keep the windows alive, and notice a
@@ -822,12 +999,10 @@ static uint64_t stuck_after = 8000;
 
 void machine_idle(void)
 {
-	static uint64_t last, next_vbl;
+	static uint64_t last;
+	if (!M.in_os)
+		machine_tick();
 	uint64_t now = now_ms();
-	if (!M.in_os && now >= next_vbl) {
-		machine_vbl();
-		next_vbl = now - next_vbl > 100 ? now + 20 : next_vbl + 20;
-	}
 	if (now - last < 20)
 		return;
 	last = now;
@@ -867,10 +1042,7 @@ int machine_run_program(uint32_t bp)
 	M.running = true;
 	M.last_os_ms = now_ms();
 	while (M.running) {
-		uint32_t hz = machine_hz200();
-		mem_w32(0x4BA, hz);              /* _hz_200 */
-		mem_w32(0x462, hz / 4);          /* _vbclock */
-		mem_w32(0x466, hz / 4);          /* _frclock */
+		update_clocks();
 		m68k_execute(20000);
 		machine_idle();
 	}

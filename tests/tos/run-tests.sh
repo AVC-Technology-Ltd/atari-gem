@@ -42,6 +42,20 @@ for cpu in 68000 68030; do
 	expect "GEMDOS/BIOS/XBIOS checks on a $cpu" 0 $code "$out" "ALL CHECKS PASSED"
 done
 
+out=$( (sleep 1; printf x) | "$GEMRUN" "$WORK/TOSTEST.TOS" timer 2>&1); code=$?
+expect "timer and VBL routines run while waiting for a key" 0 $code "$out" "ticks while waiting"
+
+# Stopped with a floppy image in use: exits by the signal, without a core
+# dump, and the image is still there and readable.
+cp "$HERE/DEMO.MSA" "$WORK/STOP.MSA"
+sleep 10 | "$GEMRUN" -a "$WORK/STOP.MSA" "$WORK/TOSTEST.TOS" timer >"$WORK/stop.out" 2>&1 &
+pid=$!
+sleep 1
+kill -TERM $pid 2>/dev/null
+wait $pid 2>/dev/null; code=$?
+out=$(cat "$WORK/stop.out"; "$GEMRUN" -a "$WORK/STOP.MSA" "$WORK/HELLO.TOS" </dev/null 2>&1)
+expect "stopping with kill saves the floppy and exits cleanly" 143 $code "$out" "Hello, Atari world!"
+
 out=$("$GEMRUN" -C "$WORK" -d D="$WORK" "$WORK/TOSTEST.TOS" </dev/null 2>&1); code=$?
 expect "drive options" 0 $code "$out" "ALL CHECKS PASSED"
 

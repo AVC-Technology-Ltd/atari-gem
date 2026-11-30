@@ -32,6 +32,10 @@
 #define IKBD_PACKET      0x1B00u          /* mouse packet for the mouse vector */
 #define IKBD_BUSY        0x1B04u          /* set while the vector runs */
 #define IKBD_ROUTINE     (ROM_BASE + 0x400u)
+#define VBL_QUEUE        0x1B10u          /* the 8 slots _vblqueue points at */
+#define TIMERC_ROUTINE   (ROM_BASE + 0x440u) /* $114: calls etv_timer */
+#define VBL_ROUTINE      (ROM_BASE + 0x480u) /* $70: runs the VBL queue */
+#define CRITIC_ROUTINE   (ROM_BASE + 0x4C0u) /* etv_critic: returns the error */
 
 /* Stubs in the fake ROM, 4 bytes each: ILLEGAL, RTE. */
 enum stub {
@@ -131,7 +135,13 @@ void machine_idle(void);
  * Gives back D0. */
 int32_t machine_call(uint32_t func, const void *block, int len);
 bool machine_mouse_packet(uint8_t header, int dx, int dy);
-void machine_vbl(void);
+/* Every 20 ms, if the program has hooked them: Timer C (etv_timer) and the
+ * vertical blank (its $70 handler and the VBL queue). Inside a TOS call
+ * that waits, the handlers run there and then. */
+void machine_tick(void);
+/* How long a TOS wait of `timeout_ms` (-1: forever) may block before it
+ * must call machine_tick. */
+int machine_wait_slice(int timeout_ms);
 
 void tos_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 
