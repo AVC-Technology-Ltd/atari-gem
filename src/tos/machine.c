@@ -482,12 +482,14 @@ static const char *crash_names[] = {
 
 /* ---- instruction history (GEMRUN_HISTORY) ---- */
 
-#define HIST 128
+#define HIST 2048
 static struct { uint32_t pc, r[16]; } hist[HIST];
 static unsigned hist_pos;
 static bool hist_on;
 static char hist_kind[16];
 static int hist_op = -1, hist_left = 1;
+static unsigned hist_len = 128;
+static bool hist_pc;
 
 void tos_instr_hook(unsigned int pc)
 {
@@ -497,6 +499,8 @@ void tos_instr_hook(unsigned int pc)
 	hist[i].pc = pc;
 	for (int r = 0; r < 16; r++)
 		hist[i].r[r] = m68k_get_reg(NULL, (m68k_register_t)(M68K_REG_D0 + r));
+	if (hist_pc && (pc & 0xFFFFFF) == (uint32_t)hist_op)
+		history_at("pc", hist_op);
 }
 
 void history_setup(void)
@@ -507,8 +511,10 @@ void history_setup(void)
 	hist_on = true;
 	char kind[16];
 	int n = 1;
-	unsigned op;
-	if (sscanf(h, "%15[a-z]:%x:%d", kind, &op, &n) >= 2) {
+	unsigned op, len = 128;
+	if (sscanf(h, "%15[a-z]:%x:%d:%u", kind, &op, &n, &len) >= 2) {
+		hist_len = len < 1 ? 1 : len > HIST ? HIST : len;
+		hist_pc = !strcmp(kind, "pc");
 		snprintf(hist_kind, sizeof(hist_kind), "%s", kind);
 		/* AES and VDI opcodes are usually written in decimal. */
 		if (!strcmp(kind, "aes") || !strcmp(kind, "vdi"))
@@ -523,7 +529,7 @@ static void history_dump(const char *why)
 	if (!hist_on)
 		return;
 	tos_log("the last instructions before %s (registers that changed):", why);
-	unsigned n = hist_pos < HIST ? hist_pos : HIST;
+	unsigned n = hist_pos < hist_len ? hist_pos : hist_len;
 	uint32_t prev[16];
 	bool have_prev = false;
 	for (unsigned k = 0; k < n; k++) {
@@ -548,7 +554,10 @@ void history_at(const char *kind, int op)
 	if (--hist_left == 0) {
 		char why[40];
 		bool dec = !strcmp(kind, "aes") || !strcmp(kind, "vdi");
-		snprintf(why, sizeof(why), dec ? "%s call %d" : "%s call $%X", kind, op);
+		if (hist_pc)
+			snprintf(why, sizeof(why), "reaching $%06X", op);
+		else
+			snprintf(why, sizeof(why), dec ? "%s call %d" : "%s call $%X", kind, op);
 		history_dump(why);
 	}
 }

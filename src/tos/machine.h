@@ -98,9 +98,10 @@ void machine_start_child(uint32_t bp);
 uint32_t frame_size(void);
 /* Stop at the end of the current instruction with this exit code. */
 void machine_exit(int code);
-/* GEMRUN_HISTORY=kind:op[:n] (kind gemdos, bios, xbios, aes, vdi, op in
- * hex for the first three and decimal for the others) logs the
- * instructions that led to the nth such call, and to a crash. */
+/* GEMRUN_HISTORY=kind:op[:n[:len]] (kind gemdos, bios, xbios, aes, vdi
+ * or pc; op in hex, but decimal for aes and vdi) logs the last len (128,
+ * at most 2048) instructions that led to the nth such call or to the nth
+ * time the program reaches that PC, and to a crash. */
 void history_at(const char *kind, int op);
 void history_setup(void);
 /* End the current slice of 68000 time after this instruction (so that
