@@ -74,6 +74,17 @@ press() {
 	"$GEMPTR" key "$1" >/dev/null 2>&1
 }
 
+# The number of windows gemdesk has shown so far, and a wait until it has
+# shown another (a busy machine can take a while to start a program).
+shown() { grep -c 'is shown$' "$WORK/desk.log" 2>/dev/null || true; }
+wait_shown() {
+	for i in $(seq 150); do
+		[ "$(shown)" -gt "$1" ] && break
+		sleep 0.1
+	done
+	sleep 0.5
+}
+
 # wait_exit PID SECONDS: its exit code, or 124 if still running
 wait_exit() {
 	for i in $(seq $(($2 * 10))); do
@@ -87,9 +98,10 @@ wait_exit() {
 	return 124
 }
 
+n=$(shown)
 "$GEMRUN" "$WORK/GEMTEST.PRG" FSEL >"$WORK/fsel.log" 2>&1 &
 fsel=$!
-sleep 2
+wait_shown $n
 "$GEMPTR" key right >/dev/null 2>&1    # headless, the first key can go missing
 "$GEMPTR" key right >/dev/null 2>&1
 for k in f o n t s . p r g enter; do
@@ -105,9 +117,10 @@ fi
 echo "ok   the file selector, typed into"
 
 cp "$HERE/DEMO.MSA" "$WORK/"
+n=$(shown)
 "$GEMRUN" -w -a "$WORK/DEMO.MSA" "$HERE/SCRTEST.PRG" >"$WORK/scr.log" 2>&1 &
 scr=$!
-sleep 2
+wait_shown $n
 press x
 wait_exit $scr 10; code=$?
 if [ $code -ne 0 ]; then
@@ -118,9 +131,10 @@ fi
 echo "ok   a TOS program's screen in a window, with keys"
 
 cp "$HERE/COLOUR.PRG" "$WORK/"
+n=$(shown)
 "$GEMRUN" -w "$WORK/COLOUR.PRG" >"$WORK/col.log" 2>&1 &
 col=$!
-sleep 2
+wait_shown $n
 out=$(timeout 10 "$GEMRUN" -w "$WORK/COLOUR.PRG" 2>&1); code=$?
 if [ $code -ne 3 ] || ! printf '%s' "$out" | grep -q "already running"; then
 	echo "FAIL second copy: exit code $code"

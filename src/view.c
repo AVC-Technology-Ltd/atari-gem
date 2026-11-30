@@ -612,6 +612,7 @@ static void client_map(struct wl_listener *l, void *data)
 		gwin_place(win->server, win);
 	}
 	gwin_focus(win);
+	fprintf(stderr, "gemdesk: window \"%s\" is shown\n", win->title);
 }
 
 static void client_unmap(struct wl_listener *l, void *data)
