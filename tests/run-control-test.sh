@@ -69,6 +69,17 @@ key() {
 	sleep 0.8
 }
 
+# The number of windows gemdesk has shown so far, and a wait until it has
+# shown another (a busy machine can take a while to start a program).
+shown() { grep -c 'is shown$' "$WORK/desk.log" 2>/dev/null || true; }
+wait_shown() {
+	for i in $(seq 150); do
+		[ "$(shown)" -gt "$1" ] && break
+		sleep 0.1
+	done
+	sleep 0.5
+}
+
 wait_exit() {
 	for i in $(seq $(($2 * 10))); do
 		if ! kill -0 "$1" 2>/dev/null; then
@@ -81,10 +92,11 @@ wait_exit() {
 	return 124
 }
 
+n=$(shown)
 "$GEMRUN" -t -w -C "$PANEL" -d "E=$SHARED" "$DATA/atari/CONTROL.PRG" \
 	'C:\CPX\ E:\' >"$WORK/cp.log" 2>&1 &
 cp=$!
-sleep 2
+wait_shown $n
 focus
 key enter        # open the first module, Clock
 sleep 1
@@ -104,10 +116,11 @@ fi
 echo "ok   Control Panel lists modules and runs an event CPX"
 
 start_desk
+n=$(shown)
 "$GEMRUN" -w -C "$PANEL" -d "D=$SHARED" "$DATA/atari/CONTROL.PRG" \
 	'D:\DESKTOP.CPX' >"$WORK/dk.log" 2>&1 &
 dk=$!
-sleep 2
+wait_shown $n
 focus
 key enter        # OK
 wait_exit $dk 10; code=$?
