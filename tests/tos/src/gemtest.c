@@ -519,6 +519,17 @@ int main(void)
 	new_window();
 
 	short autotest = has_word("AUTO");
+	if (has_word("HIDE") || has_word("SHOW")) {
+		/* A game's main loop: hide the pointer, then poll for a while. */
+		for (short i = 0; i < 300; i++) {
+			if (i == 100 && has_word("HIDE"))
+				graf_mouse(256);
+			Vsync();
+		}
+		Cconws("HIDE DONE\r\n");
+		appl_exit();
+		return 0;
+	}
 	if (has_word("FSEL")) {
 		static char path[128] = "*.PRG", file[16] = "";
 		short button = 0;
