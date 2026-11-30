@@ -179,6 +179,8 @@ void draw_to_targets(struct grect area, const struct grect *clip,
 		return;
 	struct gwindow *t[MAX_WINDOWS];
 	int n = pick_targets(a, t);
+	if (n == 0 && M.trace)
+		tos_log("  drawing at %d,%d %dx%d lands in no window", a.x, a.y, a.w, a.h);
 	for (int i = 0; i < n; i++) {
 		struct grect r = target_rect(t[i]);
 		struct grect vis;
@@ -1322,8 +1324,18 @@ void vdi_call(uint32_t pb)
 	ptsout = mem_r32(pb + 16);
 	int op = CI(0), nptsin = CI(1), nintin = CI(3), sub = CI(5);
 	int handle = CI(6);
-	if (M.trace)
-		tos_log("VDI %d (handle %d)", op, handle);
+	if (M.trace) {
+		char line[160];
+		int n = snprintf(line, sizeof(line), "VDI %d.%d (handle %d) pts", op, sub, handle);
+		for (int i = 0; i < nptsin * 2 && i < 8 && n < 140; i++)
+			n += snprintf(line + n, sizeof(line) - (size_t)n, " %d", PI(i));
+		n += snprintf(line + n, sizeof(line) - (size_t)n, " int");
+		for (int i = 0; i < nintin && i < 6 && n < 150; i++)
+			n += snprintf(line + n, sizeof(line) - (size_t)n, " %d", II(i));
+		tos_log("%s", line);
+		if (op == 109 || op == 110 || op == 121)
+			tos_log("  MFDB src $%06X dst $%06X", mem_r32(contrl + 14), mem_r32(contrl + 18));
+	}
 	nout(0, 0);
 
 	if (op == 1 || op == 100) {
