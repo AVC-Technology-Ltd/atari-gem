@@ -127,6 +127,11 @@ static short graf_handle(short *cw, short *ch, short *bw, short *bh)
 	*cw = int_out[1]; *ch = int_out[2]; *bw = int_out[3]; *bh = int_out[4];
 	return int_out[0];
 }
+static void graf_mkstate(short *mx, short *my, short *mb, short *ks)
+{
+	aes(79, 0, 5, 0, 0);
+	*mx = int_out[1]; *my = int_out[2]; *mb = int_out[3]; *ks = int_out[4];
+}
 static short graf_mouse(short form)
 { int_in[0] = form; addr_in[0] = 0; return aes(78, 1, 1, 1, 0); }
 static short wind_create(short kind, short x, short y, short w, short h)
