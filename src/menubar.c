@@ -81,6 +81,8 @@ static void build(struct server *s, int index)
 	case 0:
 		item(m, "About GEM Desktop…", NULL, CMD_ABOUT, 0, true, false);
 		sep(m);
+		item(m, "Control Panel…", NULL, CMD_CONTROL_PANEL, 0, true, false);
+		sep(m);
 		for (int i = 0; i < s->cfg.n_accessories; i++)
 			item(m, s->cfg.accessories[i].name, i == 0 ? "Ctrl+Alt+T" : NULL,
 				CMD_ACCESSORY, i, true, false);
@@ -550,6 +552,9 @@ void run_command(struct server *s, enum menu_cmd cmd, int arg)
 		break;
 	case CMD_ABOUT:
 		about(s);
+		break;
+	case CMD_CONTROL_PANEL:
+		control_panel_open(s, NULL);
 		break;
 	case CMD_ACCESSORY:
 		if (arg >= 0 && arg < s->cfg.n_accessories)

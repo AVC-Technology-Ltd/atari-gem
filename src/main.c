@@ -97,6 +97,7 @@ static int on_tick(void *data)
 	desktop_rescan(s);
 	folder_poll(s);
 	disks_poll(s);
+	control_poll(s);
 	wl_event_source_timer_update(s->tick, 1000);
 	return 0;
 }

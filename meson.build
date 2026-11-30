@@ -154,12 +154,24 @@ gemdesk = executable('gemdesk',
 	'src/folder.c',
 	'src/alert.c',
 	'src/drag.c',
+	'src/control.c',
 	protocol_sources,
 	link_with: [fs_lib, floppy_lib],
 	dependencies: [wlroots, wayland_server, xkbcommon, cairo, pangocairo,
 		pixman, libdrm, math],
+	c_args: [
+		'-DGEMDESK_DATADIR="@0@"'.format(get_option('prefix') / get_option('datadir') / 'gemdesk'),
+		'-DGEMDESK_SRCDATA="@0@"'.format(meson.current_source_dir() / 'data'),
+	],
 	install: true,
 )
+
+# The Control Panel and the CPX modules that come with it, built from
+# atari/ by atari/build.sh (a 68000 cross compiler) and checked in.
+install_data('data/atari/CONTROL.PRG',
+	install_dir: get_option('datadir') / 'gemdesk' / 'atari')
+install_data('data/atari/cpx/CLOCK.CPX', 'data/atari/cpx/DESKTOP.CPX',
+	install_dir: get_option('datadir') / 'gemdesk' / 'atari' / 'cpx')
 
 install_data('data/gemdesk.desktop',
 	install_dir: get_option('datadir') / 'wayland-sessions')
@@ -196,4 +208,10 @@ if have_gem
 	endif
 	test('gem', find_program('tests/tos/run-gem-test.sh'),
 		args: gem_test_args, depends: gem_test_deps, timeout: 90)
+endif
+if have_gem and wayland_client.found()
+	test('control', find_program('tests/run-control-test.sh'),
+		args: [gemdesk, meson.current_build_dir() / 'gemrun', gem_pointer,
+			meson.current_source_dir() / 'data'],
+		depends: [gemdesk, gem_pointer], timeout: 60)
 endif
