@@ -237,6 +237,17 @@ static void v_bar(short h, short *xy)
 	contrl[5] = 1;
 	vdi(11, 2, 0, h);
 }
+typedef struct { long addr; short w, h, wdwidth, stand, planes, r1, r2, r3; } MFDB;
+static void vro_cpyfm(short h, short mode, short *xy, MFDB *src, MFDB *dst)
+{
+	intin[0] = mode;
+	for (int i = 0; i < 8; i++)
+		ptsin[i] = xy[i];
+	long *p = (long *)&contrl[7];
+	p[0] = (long)src;
+	p[1] = (long)dst;
+	vdi(109, 4, 1, h);
+}
 static void vr_recfl(short h, short *xy)
 {
 	for (int i = 0; i < 4; i++)

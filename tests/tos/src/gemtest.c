@@ -399,6 +399,25 @@ static short user_draw(PARMBLK *pb)
 	return 0;
 }
 
+/* The pixel value at x,y on screen, read back with vro_cpyfm. */
+static short pixel_at(short vh, short x, short y)
+{
+	static short buf[4];
+	static MFDB scr, mem;
+	mem.addr = (long)buf; mem.w = 16; mem.h = 1; mem.wdwidth = 1; mem.planes = 4;
+	short xy[8];
+	xy[0] = xy[2] = x; xy[1] = xy[3] = y;
+	xy[4] = xy[5] = xy[6] = xy[7] = 0;
+	for (int i = 0; i < 4; i++)
+		buf[i] = 0;
+	vro_cpyfm(vh, 3, xy, &scr, &mem);
+	short v = 0;
+	for (int i = 0; i < 4; i++)
+		if (buf[i] & 0x8000)
+			v |= (short)(1 << i);
+	return v;
+}
+
 int main(void)
 {
 	if (appl_init() < 0) {
@@ -437,6 +456,27 @@ int main(void)
 		short user_ok = user_calls > 0 && user_seen_obj == 1 && user_seen_parm == 0x1234L &&
 			user_seen_x == x + 20 && user_seen_w == 160;
 		Cconws(user_ok ? "USERDEF OK\r\n" : "USERDEF FAILED\r\n");
+
+		/* Erasing, as games do it: a hollow bar in replace mode paints the
+		 * background, and XOR twice puts back what was there. */
+		short bx = x + 220, by = y + 90, bxy[4] = {bx, by, bx + 15, by + 15};
+		vswr_mode(vh, 1);
+		vsf_interior(vh, 1);
+		vsf_color(vh, 2);
+		v_bar(vh, bxy);
+		short lit = pixel_at(vh, bx + 4, by + 4);
+		vswr_mode(vh, 3);
+		v_bar(vh, bxy);
+		short xored = pixel_at(vh, bx + 4, by + 4);
+		v_bar(vh, bxy);
+		short back = pixel_at(vh, bx + 4, by + 4);
+		vswr_mode(vh, 1);
+		vsf_interior(vh, 0);
+		v_bar(vh, bxy);
+		short erased = pixel_at(vh, bx + 4, by + 4);
+		short erase_ok = lit != 0 && xored != lit && back == lit && erased == 0;
+		Cconws(erase_ok ? "ERASE OK\r\n" : "ERASE FAILED\r\n");
+		ok &= erase_ok;
 
 		/* form_keybd: a letter is left for objc_edit, Tab moves on, and
 		 * Return picks the default button */
