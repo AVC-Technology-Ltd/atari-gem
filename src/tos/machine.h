@@ -58,6 +58,7 @@ struct machine {
 	uint32_t screen;          /* physbase, at the top of RAM */
 	uint32_t memtop;          /* end of memory programs can have */
 	bool trace;               /* log every TOS call to stderr */
+	const char *needs;        /* hardware a call showed the program wants */
 	bool running;
 	int exit_code;
 	uint64_t start_ms;
