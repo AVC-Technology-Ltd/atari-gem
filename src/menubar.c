@@ -126,6 +126,16 @@ static void build(struct server *s, int index)
 			item(m, label, NULL, CMD_DESK_COLOUR, i, true, s->cfg.desk_colour == i);
 		}
 		sep(m);
+		/* The ST screen Atari programs start in, as TOS's Set Video. */
+		item(m, "Atari Screen: Automatic", NULL, CMD_ATARI_REZ, -1, true,
+			s->cfg.atari_rez < 0);
+		item(m, "ST Low (320×200, 16 colours)", NULL, CMD_ATARI_REZ, 0, true,
+			s->cfg.atari_rez == 0);
+		item(m, "ST Medium (640×200, 4 colours)", NULL, CMD_ATARI_REZ, 1, true,
+			s->cfg.atari_rez == 1);
+		item(m, "ST High (640×400, mono)", NULL, CMD_ATARI_REZ, 2, true,
+			s->cfg.atari_rez == 2);
+		sep(m);
 		item(m, "Menus Open on Touch", NULL, CMD_HOVER_MENUS, 0, true,
 			s->cfg.hover_menus);
 		item(m, "Tidy Desktop", NULL, CMD_TIDY_DESKTOP, 0, true, false);
@@ -644,6 +654,10 @@ void run_command(struct server *s, enum menu_cmd cmd, int arg)
 		break;
 	case CMD_HOVER_MENUS:
 		s->cfg.hover_menus = !s->cfg.hover_menus;
+		config_save(&s->cfg);
+		break;
+	case CMD_ATARI_REZ:
+		s->cfg.atari_rez = arg;
 		config_save(&s->cfg);
 		break;
 	case CMD_TIDY_DESKTOP:
