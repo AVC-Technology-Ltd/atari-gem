@@ -24,7 +24,13 @@ bool screen_window_mode;
 bool screen_putc(uint8_t c) { (void)c; return false; }
 bool screen_key(uint32_t *key, int timeout_ms) { (void)key; (void)timeout_ms; return false; }
 int screen_shift_state(void) { return 0; }
-void screen_set_rez(int rez) { if (rez >= 0 && rez <= 2) M.rez = rez; }
+void screen_set_rez(int rez)
+{
+	if (rez >= 0 && rez <= 2) {
+		M.rez = rez;
+		linea_screen();
+	}
+}
 void screen_window_closed(void) {}
 bool wl_present(void) { return false; }
 void gem_idle(void) {}

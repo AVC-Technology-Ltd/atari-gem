@@ -68,6 +68,7 @@ struct machine {
 	uint64_t start_ms;
 	uint32_t phys;            /* screen memory being shown (Setscreen) */
 	int rez;                  /* 0 low 320x200x16, 1 medium 640x200x4, 2 high */
+	bool colour;              /* a colour monitor (low/medium), not mono */
 	uint16_t palette[16];     /* ST/STE colours, $0RGB */
 	bool rez_changed;
 	bool screen_dirty;        /* the program wrote to screen memory */
@@ -92,7 +93,9 @@ uint8_t *mem_ptr(uint32_t a, uint32_t len);
 /* Copy a NUL-terminated string out of RAM (always terminated). */
 size_t mem_strcpy_from(char *dst, size_t size, uint32_t a);
 
-bool machine_init(uint32_t ram_size, int cpu_type);
+/* rez: the monitor and resolution to start in, 0 low or 1 medium on a
+ * colour monitor, 2 high on a mono one. */
+bool machine_init(uint32_t ram_size, int cpu_type, int rez);
 void machine_free(void);
 /* Start the program at basepage `bp` and run until it terminates;
  * returns its exit code. */

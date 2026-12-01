@@ -309,6 +309,9 @@ static void usage(FILE *f)
 "  -w             show the program's screen in a window, not this terminal\n"
 "                 (what GEM Desktop uses)\n"
 "  -c CPU         68000 (default), 68010, 68020 or 68030\n"
+"  -R REZ         start on a colour monitor in low (320x200, 16 colours) or\n"
+"                 medium (640x200, 4) resolution, as most games and demos\n"
+"                 want, or on a mono one in high (640x400, the default)\n"
 "  -t, --trace    log every TOS call\n"
 "  -h, --help     show this help\n"
 "  -V, --version  show the version\n", f);
@@ -356,10 +359,11 @@ int main(int argc, char **argv)
 	int nmaps = 0, nraws = 0;
 	unsigned mb = 4;
 	int cpu = 0;
+	int rez = 2;
 	bool trace = false;
 	int opt;
 
-	while ((opt = getopt_long(argc, argv, "+a:C:d:r:m:c:wthV", longopts, NULL)) != -1) {
+	while ((opt = getopt_long(argc, argv, "+a:C:d:r:m:c:R:wthV", longopts, NULL)) != -1) {
 		switch (opt) {
 		case 'a':
 			if (nmaps == MAX_DRIVES)
@@ -388,6 +392,19 @@ int main(int argc, char **argv)
 			break;
 		case 'm': mb = (unsigned)atoi(optarg); break;
 		case 'c': cpu = atoi(optarg) % 100; break;
+		case 'R':
+			if (!strcasecmp(optarg, "low") || !strcmp(optarg, "0"))
+				rez = 0;
+			else if (!strcasecmp(optarg, "medium") || !strcasecmp(optarg, "med") ||
+					!strcmp(optarg, "1"))
+				rez = 1;
+			else if (!strcasecmp(optarg, "high") || !strcmp(optarg, "2"))
+				rez = 2;
+			else {
+				fprintf(stderr, "gemrun: -R wants low, medium or high, not %s\n", optarg);
+				return 2;
+			}
+			break;
 		case 't': trace = true; break;
 		case 'w': screen_window_mode = true; break;
 		case 'h': usage(stdout); return 0;
@@ -511,7 +528,7 @@ int main(int argc, char **argv)
 		used += (size_t)n;
 	}
 
-	if (!machine_init(mb << 20, cpu)) {
+	if (!machine_init(mb << 20, cpu, rez)) {
 		fprintf(stderr, "gemrun: out of memory\n");
 		return 1;
 	}

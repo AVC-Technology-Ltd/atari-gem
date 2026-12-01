@@ -532,6 +532,18 @@ void find_gemrun(char *out, size_t size)
 	snprintf(out, size, "gemrun");
 }
 
+/* Is the program in a folder called AUTO? */
+static bool in_auto_folder(const char *path)
+{
+	const char *end = strrchr(path, '/');
+	if (!end)
+		return false;
+	const char *start = end;
+	while (start > path && start[-1] != '/')
+		start--;
+	return end - start == 4 && !strncasecmp(start, "AUTO", 4);
+}
+
 static void run_atari_program(struct server *s, const char *path)
 {
 	char cmd[4096], gemrun[PATH_MAX];
@@ -561,11 +573,17 @@ static void run_atari_program(struct server *s, const char *path)
 		snprintf(r_map, sizeof(r_map), "A=%s", disk_image_for_dir(path));
 		fs_parent(disk_image_for_dir(path), c_dir, sizeof(c_dir));
 	}
-	char *argv[12];
+	char *argv[14];
 	int argc = 0;
 	argv[argc++] = gemrun;
 	if (windowed)
 		argv[argc++] = "-w";
+	/* Programs in an AUTO folder run before GEM, on an ST booting from the
+	 * disk: those are games and demos, made for a colour monitor. */
+	if (in_auto_folder(path)) {
+		argv[argc++] = "-R";
+		argv[argc++] = "low";
+	}
 	if (root) {
 		argv[argc++] = "-d";
 		argv[argc++] = a_map;

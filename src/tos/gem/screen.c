@@ -432,6 +432,7 @@ void screen_set_rez(int rez)
 	if (rez < 0 || rez > 2 || rez == M.rez)
 		return;
 	M.rez = rez;
+	linea_screen();
 	M.rez_changed = true;
 	M.screen_dirty = true;
 }

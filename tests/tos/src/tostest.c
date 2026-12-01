@@ -224,6 +224,34 @@ static long hook_state(void)
 	return sum;
 }
 
+/* Supervisor mode: the monitor and screen as the hardware and the OS
+ * variables give them: GPIP bit 7 (set for colour) << 8 | sshiftmd. */
+static long screen_hw(void)
+{
+	return (*(volatile unsigned char *)0xFFFA01 & 0x80) << 8 | *(short *)0x44C;
+}
+
+/* "rez": say what kind of screen this is. */
+static int rez_report(void)
+{
+	short *la;
+	__asm__ volatile(".dc.w 0xA000\n\tmove.l %%a0,%0" : "=g"(la) : : "d0", "d1", "d2", "a0", "a1", "a2");
+	long hw = Supexec(screen_hw);
+	puts_("Getrez ");
+	put_dec(Getrez());
+	puts_(", sshiftmd ");
+	put_dec(hw & 0xFF);
+	puts_(hw & 0x8000 ? ", colour monitor" : ", mono monitor");
+	puts_(", ");
+	put_dec(la[-6]);
+	puts_("x");
+	put_dec(la[-2]);
+	puts_(" in ");
+	put_dec(la[0]);
+	puts_(" planes\r\n");
+	return 0;
+}
+
 static int child(void)
 {
 	Supexec(hooks_on);      /* and ends without taking them off */
@@ -236,6 +264,8 @@ int main(void)
 	char *cmd = _basepage + 0x80;
 	if (cmd[0] >= 5 && streq(cmd + 1, "child"))
 		return child();
+	if (cmd[0] >= 3 && streq(cmd + 1, "rez"))
+		return rez_report();
 	if (cmd[0] >= 5 && streq(cmd + 1, "timer"))
 		return timer_wait();
 
