@@ -1120,6 +1120,14 @@ void machine_tick(void)
 		if (wants_ticks())
 			pend_timer = true;
 	}
+	/* Inside a TOS call that waits, the beam moves on with the host's
+	 * clock, a line at a time while Timer B counts them; the display is
+	 * finished before the frame ends. */
+	if (M.in_os && M.running) {
+		nested_mfp(us);
+		for (int i = 0; i < 512 && video_wait_step(us); i++)
+			nested_mfp(us);
+	}
 	/* the VBL comes at the shifter's rate: 50 or 60 Hz, or 71 in mono */
 	if (video_vbl_due(us) && wants_ticks())
 		pend_vbl = true;
@@ -1131,11 +1139,7 @@ void machine_tick(void)
 	if (!live_vector(vbl))
 		pend_vbl = false;
 	if (M.in_os) {
-		/* The beam moves on while the call waits, a line at a time while
-		 * Timer B counts them. Then Timer C, then the VBL. */
-		nested_mfp(us);
-		for (int i = 0; i < 512 && video_wait_step(us); i++)
-			nested_mfp(us);
+		/* Then Timer C, then the VBL. */
 		if (pend_timer) {
 			pend_timer = false;
 			nested_interrupt(timer, 6, 69);
