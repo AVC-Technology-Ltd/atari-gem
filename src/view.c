@@ -60,14 +60,10 @@ static bool has_frame(struct gwin *win)
 
 static void draw_close_box(cairo_t *cr, double x, double y, bool active)
 {
-	cairo_rectangle(cr, x + 0.5, y + 0.5, 17, 17);
-	ui_set(cr, theme.paper);
-	cairo_fill_preserve(cr);
-	ui_set(cr, active ? theme.ink : theme.muted);
-	cairo_set_line_width(cr, 1);
-	cairo_stroke(cr);
+	ui_bevel(cr, x, y, 18, 18, false);
 	if (!active)
 		return;
+	ui_set(cr, theme.ink);
 	cairo_set_line_width(cr, 1.6);
 	cairo_move_to(cr, x + 5.5, y + 5.5);
 	cairo_line_to(cr, x + 12.5, y + 12.5);
@@ -92,14 +88,11 @@ static bool has_full_box(struct gwin *win)
 
 static void draw_full_box(cairo_t *cr, double x, double y, bool active, bool max)
 {
-	cairo_rectangle(cr, x + 0.5, y + 0.5, 17, 17);
-	ui_set(cr, theme.paper);
-	cairo_fill_preserve(cr);
-	ui_set(cr, active ? theme.ink : theme.muted);
-	cairo_set_line_width(cr, 1);
-	cairo_stroke(cr);
+	ui_bevel(cr, x, y, 18, 18, false);
 	if (!active)
 		return;
+	ui_set(cr, theme.ink);
+	cairo_set_line_width(cr, 1);
 	if (max) {
 		cairo_rectangle(cr, x + 6.5, y + 6.5, 5, 5);
 	} else {
@@ -139,18 +132,26 @@ void gwin_redraw_frame(struct gwin *win)
 	cairo_set_line_width(cr, 1);
 	cairo_rectangle(cr, 0.5, 0.5, fb.width - 1, fb.height - 1);
 	cairo_stroke(cr);
-	cairo_move_to(cr, 0, FRAME_TOP - 0.5);
-	cairo_line_to(cr, fb.width, FRAME_TOP - 0.5);
-	cairo_stroke(cr);
 
-	/* title bar: close box, title, full box */
-	double by = BORDER + (TITLE_H - 18) / 2.0;
-	draw_close_box(cr, BORDER + 5, by, win->active);
+	/* title bar: a raised grey bar, as on a colour TOS desktop, with the
+	 * close box at the left and the full box at the right */
+	ui_bevel(cr, 0, 0, fb.width, FRAME_TOP, false);
+	if (!win->active) {
+		/* an inactive title bar lies flat and pale */
+		ui_set(cr, theme.face);
+		cairo_rectangle(cr, 1, 1, fb.width - 2, FRAME_TOP - 2);
+		cairo_fill(cr);
+		ui_set(cr, theme.muted);
+		cairo_rectangle(cr, 0.5, 0.5, fb.width - 1, FRAME_TOP - 1);
+		cairo_stroke(cr);
+	}
+	double by = (FRAME_TOP - 18) / 2.0;
+	draw_close_box(cr, 4, by, win->active);
 	if (has_full_box(win))
-		draw_full_box(cr, fb.width - BORDER - 5 - 18, by, win->active,
+		draw_full_box(cr, fb.width - 4 - 18, by, win->active,
 			win->maximized);
 
-	int left = BORDER + 5 + 18 + 8, right = fb.width - BORDER - 5 - 18 - 8;
+	int left = 4 + 18 + 6, right = fb.width - 4 - 18 - 6;
 	int avail = right - left;
 	const char *title = win->title[0] ? win->title : "Untitled";
 	int tw = ui_text_width(cr, title, 13, true);
@@ -164,6 +165,10 @@ void gwin_redraw_frame(struct gwin *win)
 		ui_stripes(cr, tx + tw + 10, BORDER + 6, right - (tx + tw + 10),
 			TITLE_H - 12);
 	}
+	/* the outline goes on top, so the window keeps a crisp black edge */
+	ui_set(cr, win->active ? theme.ink : theme.muted);
+	cairo_rectangle(cr, 0.5, 0.5, fb.width - 1, fb.height - 1);
+	cairo_stroke(cr);
 	ui_text_ellipsized(cr, title, tx, BORDER + (TITLE_H - 17) / 2.0, tw + 1, 13,
 		true, win->active ? theme.ink : theme.muted);
 

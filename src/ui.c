@@ -25,6 +25,7 @@ const struct desk_colour desk_colours[] = {
 	{"Slate",  {0.270, 0.314, 0.361}},
 	{"Plum",   {0.416, 0.290, 0.431}},
 	{"Ember",  {0.659, 0.333, 0.200}},
+	{"Silver", {0.627, 0.631, 0.663}},
 	{"Paper",  {0.800, 0.792, 0.760}},
 };
 const int n_desk_colours = sizeof(desk_colours) / sizeof(desk_colours[0]);
@@ -37,6 +38,9 @@ struct theme theme = {
 	.select = {0.106, 0.110, 0.122},
 	.accent = {0.184, 0.490, 0.357},
 	.shadow = {0.0, 0.0, 0.0},
+	.face = {0.765, 0.765, 0.784},
+	.light = {1.0, 1.0, 1.0},
+	.dark = {0.455, 0.455, 0.502},
 };
 
 struct ui_buffer {
@@ -185,6 +189,76 @@ void ui_stripes(cairo_t *cr, double x, double y, double w, double h)
 	cairo_stroke(cr);
 }
 
+/* A raised (or pressed) 3D box with a black outline, as on a colour
+ * TOS desktop: lit top and left edges, shaded bottom and right. */
+void ui_bevel(cairo_t *cr, double x, double y, double w, double h, bool pressed)
+{
+	if (w <= 2 || h <= 2)
+		return;
+	ui_set(cr, theme.face);
+	cairo_rectangle(cr, x, y, w, h);
+	cairo_fill(cr);
+	struct rgb hi = pressed ? theme.dark : theme.light;
+	struct rgb lo = pressed ? theme.light : theme.dark;
+	cairo_set_line_width(cr, 1);
+	ui_set(cr, hi);
+	cairo_move_to(cr, x + 1.5, y + h - 1.5);
+	cairo_line_to(cr, x + 1.5, y + 1.5);
+	cairo_line_to(cr, x + w - 1.5, y + 1.5);
+	cairo_stroke(cr);
+	ui_set(cr, lo);
+	cairo_move_to(cr, x + w - 1.5, y + 1.5);
+	cairo_line_to(cr, x + w - 1.5, y + h - 1.5);
+	cairo_line_to(cr, x + 1.5, y + h - 1.5);
+	cairo_stroke(cr);
+	ui_set(cr, theme.ink);
+	cairo_rectangle(cr, x + 0.5, y + 0.5, w - 1, h - 1);
+	cairo_stroke(cr);
+}
+
+/* A solid arrow head in a box: dir 0 up, 1 down, 2 left, 3 right. */
+void ui_arrow(cairo_t *cr, double cx, double cy, int dir, struct rgb colour)
+{
+	static const double pts[4][6] = {
+		{0, -3.5, 4.5, 2.5, -4.5, 2.5},
+		{0, 3.5, 4.5, -2.5, -4.5, -2.5},
+		{-3.5, 0, 2.5, -4.5, 2.5, 4.5},
+		{3.5, 0, -2.5, -4.5, -2.5, 4.5},
+	};
+	const double *p = pts[dir & 3];
+	cairo_move_to(cr, cx + p[0], cy + p[1]);
+	cairo_line_to(cr, cx + p[2], cy + p[3]);
+	cairo_line_to(cr, cx + p[4], cy + p[5]);
+	cairo_close_path(cr);
+	ui_set(cr, colour);
+	cairo_fill(cr);
+}
+
+/* GEM's half-tone fill: a fine checker of two colours. */
+void ui_dither(cairo_t *cr, double x, double y, double w, double h,
+		struct rgb a, struct rgb b)
+{
+	cairo_surface_t *tile = cairo_image_surface_create(CAIRO_FORMAT_RGB24, 2, 2);
+	cairo_t *t = cairo_create(tile);
+	ui_set(t, a);
+	cairo_paint(t);
+	ui_set(t, b);
+	cairo_rectangle(t, 0, 0, 1, 1);
+	cairo_rectangle(t, 1, 1, 1, 1);
+	cairo_fill(t);
+	cairo_destroy(t);
+	cairo_pattern_t *pat = cairo_pattern_create_for_surface(tile);
+	cairo_pattern_set_extend(pat, CAIRO_EXTEND_REPEAT);
+	cairo_pattern_set_filter(pat, CAIRO_FILTER_NEAREST);
+	cairo_save(cr);
+	cairo_set_source(cr, pat);
+	cairo_rectangle(cr, x, y, w, h);
+	cairo_fill(cr);
+	cairo_restore(cr);
+	cairo_pattern_destroy(pat);
+	cairo_surface_destroy(tile);
+}
+
 void ui_label(cairo_t *cr, const char *text, double cx, double y, int max_w,
 		bool selected, bool on_desk)
 {
@@ -193,20 +267,15 @@ void ui_label(cairo_t *cr, const char *text, double cx, double y, int max_w,
 		tw = max_w;
 	double pad = 4;
 	if (selected || on_desk) {
-		/* a pill behind the label: inverted when selected */
-		double bx = cx - tw / 2.0 - pad, bw = tw + pad * 2;
-		double r = 3;
-		cairo_new_sub_path(cr);
-		cairo_arc(cr, bx + bw - r, y + r, r, -M_PI / 2, 0);
-		cairo_arc(cr, bx + bw - r, y + 17 - r, r, 0, M_PI / 2);
-		cairo_arc(cr, bx + r, y + 17 - r, r, M_PI / 2, M_PI);
-		cairo_arc(cr, bx + r, y + r, r, M_PI, 3 * M_PI / 2);
-		cairo_close_path(cr);
-		if (selected)
-			ui_set(cr, theme.select);
-		else
-			cairo_set_source_rgba(cr, theme.paper.r, theme.paper.g, theme.paper.b, 0.92);
-		cairo_fill(cr);
+		/* a box behind the label, as on the GEM desktop: white with a
+		 * black edge, inverted when selected */
+		double bx = round(cx - tw / 2.0 - pad), bw = tw + pad * 2;
+		cairo_rectangle(cr, bx + 0.5, y + 0.5, bw - 1, 16);
+		ui_set(cr, selected ? theme.select : theme.light);
+		cairo_fill_preserve(cr);
+		ui_set(cr, theme.ink);
+		cairo_set_line_width(cr, 1);
+		cairo_stroke(cr);
 	}
 	ui_text_centered(cr, text, cx, y + 1, max_w, 12, false,
 		selected ? theme.paper : theme.ink);
@@ -216,6 +285,16 @@ void ui_label(cairo_t *cr, const char *text, double cx, double y, int max_w,
  * All icons are drawn on a 48 unit grid, then scaled. Ink outlines, paper
  * fill and one accent detail; selected icons swap paper for ink.
  */
+
+/* The colour desktop's palette: bright, flat colours as on a colour ST. */
+static const struct rgb C_WHITE = {1.0, 1.0, 1.0};
+static const struct rgb C_YELLOW = {0.988, 0.835, 0.255};
+static const struct rgb C_ORANGE = {0.902, 0.510, 0.118};
+static const struct rgb C_BLUE = {0.180, 0.365, 0.800};
+static const struct rgb C_RED = {0.863, 0.200, 0.180};
+static const struct rgb C_GREEN = {0.180, 0.620, 0.290};
+static const struct rgb C_MAGENTA = {0.700, 0.235, 0.620};
+static const struct rgb C_BROWN = {0.600, 0.400, 0.200};
 
 static void rrect(cairo_t *cr, double x, double y, double w, double h, double r)
 {
@@ -335,8 +414,7 @@ static void icon_app(cairo_t *cr, struct rgb f, struct rgb ink, struct rgb acc)
 	rrect(cr, 5, 8, 38, 32, 3);
 	fill_stroke(cr, f, ink);
 	cairo_rectangle(cr, 5, 8, 38, 7);
-	ui_set(cr, ink);
-	cairo_fill(cr);
+	fill_stroke(cr, C_BLUE, ink);
 	ui_set(cr, acc);
 	cairo_rectangle(cr, 11, 21, 11, 13);
 	cairo_fill(cr);
@@ -453,37 +531,58 @@ static void icon_floppy(cairo_t *cr, struct rgb f, struct rgb ink, struct rgb ac
 
 static void icon_programs(cairo_t *cr, struct rgb f, struct rgb ink, struct rgb acc)
 {
+	(void)f;
+	(void)acc;
+	const struct rgb tiles[4] = {C_RED, C_GREEN, C_BLUE, C_YELLOW};
 	for (int i = 0; i < 4; i++) {
 		double x = 6 + (i % 2) * 19, y = 6 + (i / 2) * 19;
-		rrect(cr, x, y, 16, 16, 3);
-		fill_stroke(cr, i == 0 ? acc : f, ink);
+		rrect(cr, x, y, 16, 16, 2);
+		fill_stroke(cr, tiles[i], ink);
+	}
+}
+
+static void icon_body(cairo_t *cr, enum fs_kind kind)
+{
+	struct rgb ink = theme.ink, grey = theme.face;
+	switch (kind) {
+	case KIND_FOLDER: icon_folder(cr, C_YELLOW, ink, C_ORANGE); break;
+	case KIND_APP: icon_app(cr, C_WHITE, ink, C_RED); break;
+	case KIND_DRIVE: case KIND_HOME: case KIND_REMOVABLE:
+		icon_drive(cr, kind, grey, ink, kind == KIND_REMOVABLE ? C_BLUE : C_RED);
+		break;
+	case KIND_TRASH: icon_trash(cr, false, grey, ink, C_YELLOW); break;
+	case KIND_TRASH_FULL: icon_trash(cr, true, grey, ink, C_YELLOW); break;
+	case KIND_PROGRAMS: icon_programs(cr, C_WHITE, ink, C_RED); break;
+	case KIND_FLOPPY: icon_floppy(cr, C_BLUE, ink, grey); break;
+	case KIND_IMAGE: icon_file(cr, kind, C_WHITE, ink, C_GREEN); break;
+	case KIND_AUDIO: icon_file(cr, kind, C_WHITE, ink, C_MAGENTA); break;
+	case KIND_VIDEO: icon_file(cr, kind, C_WHITE, ink, C_RED); break;
+	case KIND_ARCHIVE: icon_file(cr, kind, C_WHITE, ink, C_BROWN); break;
+	default: icon_file(cr, kind, C_WHITE, ink, C_BLUE); break;
 	}
 }
 
 void ui_icon(cairo_t *cr, enum fs_kind kind, double x, double y, double size,
 		bool selected)
 {
-	struct rgb ink = theme.ink;
-	struct rgb fill = selected ? theme.ink : theme.paper;
-	struct rgb acc = selected ? theme.paper : theme.accent;
-	struct rgb line = selected ? theme.paper : theme.ink;
 	cairo_save(cr);
 	cairo_translate(cr, x, y);
 	cairo_scale(cr, size / 48.0, size / 48.0);
 	cairo_set_line_width(cr, 2);
-	cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
-	cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
-	(void)ink;
-	switch (kind) {
-	case KIND_FOLDER: icon_folder(cr, fill, line, acc); break;
-	case KIND_APP: icon_app(cr, fill, line, acc); break;
-	case KIND_DRIVE: case KIND_HOME: case KIND_REMOVABLE:
-		icon_drive(cr, kind, fill, line, acc); break;
-	case KIND_TRASH: icon_trash(cr, false, fill, line, acc); break;
-	case KIND_TRASH_FULL: icon_trash(cr, true, fill, line, acc); break;
-	case KIND_PROGRAMS: icon_programs(cr, fill, line, acc); break;
-	case KIND_FLOPPY: icon_floppy(cr, fill, line, acc); break;
-	default: icon_file(cr, kind, fill, line, acc); break;
+	cairo_set_line_join(cr, CAIRO_LINE_JOIN_MITER);
+	cairo_set_line_cap(cr, CAIRO_LINE_CAP_SQUARE);
+	if (!selected) {
+		icon_body(cr, kind);
+	} else {
+		/* selected: the icon darkens to a deep blue, as GEM inverts */
+		cairo_push_group(cr);
+		icon_body(cr, kind);
+		cairo_pattern_t *shape = cairo_pop_group(cr);
+		cairo_set_source(cr, shape);
+		cairo_paint(cr);
+		cairo_set_source_rgba(cr, 0.05, 0.08, 0.35, 0.6);
+		cairo_mask(cr, shape);
+		cairo_pattern_destroy(shape);
 	}
 	cairo_restore(cr);
 }

@@ -32,7 +32,7 @@ struct wlr_scene_rect;
 #define SHADOW 4           /* hard drop shadow, right and bottom */
 #define GRAB_EDGE 6        /* invisible resize zone outside the frame */
 #define INFO_H 22          /* folder window info line */
-#define SIZEBOX 16         /* size box in folder windows */
+#define SIZEBOX 18         /* size box in folder windows */
 #define ICON_PX 48         /* desktop / folder icon size */
 #define CELL_W 96
 #define CELL_H 84
@@ -58,6 +58,9 @@ struct theme {
 	struct rgb select;    /* selection (GEM inverts; we use ink) */
 	struct rgb accent;    /* icon detail colour */
 	struct rgb shadow;
+	struct rgb face;      /* raised 3D parts: title bars, boxes, sliders */
+	struct rgb light;     /* their lit top and left edges */
+	struct rgb dark;      /* their shaded bottom and right edges */
 };
 
 extern struct theme theme;
@@ -430,6 +433,10 @@ void ui_icon(cairo_t *cr, enum fs_kind kind, double x, double y, double size,
 void ui_label(cairo_t *cr, const char *text, double cx, double y, int max_w,
 	bool selected, bool on_desk);
 void ui_stripes(cairo_t *cr, double x, double y, double w, double h);
+void ui_bevel(cairo_t *cr, double x, double y, double w, double h, bool pressed);
+void ui_arrow(cairo_t *cr, double cx, double cy, int dir, struct rgb colour);
+void ui_dither(cairo_t *cr, double x, double y, double w, double h,
+	struct rgb a, struct rgb b);
 
 /* desktop.c */
 void desktop_init(struct server *s);
