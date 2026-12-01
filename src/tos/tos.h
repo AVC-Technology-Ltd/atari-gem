@@ -107,6 +107,8 @@ void con_flush(void);
 /* Programs started from the desktop (gemrun -w) have no terminal: their
  * console and screen memory are shown in a window (gem/screen.c). */
 extern bool screen_window_mode;
+/* -R gave an ST screen: GEM reports its size, not the desktop's */
+extern bool st_screen_size;
 bool screen_putc(uint8_t c);              /* false: no window to put it in */
 bool screen_key(uint32_t *key, int timeout_ms);   /* scancode<<16 | ascii */
 int screen_shift_state(void);             /* Kbshift bits */

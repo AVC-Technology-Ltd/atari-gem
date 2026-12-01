@@ -453,6 +453,7 @@ int main(int argc, char **argv)
 		case 'm': mb = (unsigned)atoi(optarg); break;
 		case 'c': cpu = atoi(optarg) % 100; break;
 		case 'R':
+			st_screen_size = true;
 			if (!strcasecmp(optarg, "low") || !strcmp(optarg, "0"))
 				rez = 0;
 			else if (!strcasecmp(optarg, "medium") || !strcasecmp(optarg, "med") ||

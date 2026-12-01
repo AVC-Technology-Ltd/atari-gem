@@ -21,6 +21,7 @@
 static bool out_tty, in_tty, raw_on;
 static struct termios saved;
 bool screen_window_mode;
+bool st_screen_size;
 
 #ifndef HAVE_GEM
 /* Without GEM there are no windows: everything stays on the terminal. */

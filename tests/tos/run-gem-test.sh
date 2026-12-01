@@ -53,6 +53,14 @@ if [ $code -ne 0 ] || ! printf '%s' "$out" | grep -q "EMBED OK" ||
 fi
 echo "ok   trees built into a program, USERDEF objects and form_keybd"
 
+out=$(timeout 30 "$GEMRUN" -R low "$WORK/GEMTEST.PRG" SCREEN 2>&1); code=$?
+if [ $code -ne 0 ] || ! printf '%s' "$out" | grep -q "SCREEN LOW OK"; then
+	echo "FAIL -R low: GEM reports a low res screen: exit code $code"
+	echo "$out"
+	exit 1
+fi
+echo "ok   -R low: v_opnvwk and graf_handle report an ST low res screen"
+
 cp "$HERE/FONTS.PRG" "$WORK/"
 out=$(timeout 30 "$GEMRUN" "$WORK/FONTS.PRG" AUTO 2>&1); code=$?
 if [ $code -ne 0 ] || ! printf '%s' "$out" | grep -q "FONTS OK"; then
