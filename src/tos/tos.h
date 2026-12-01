@@ -139,5 +139,6 @@ int32_t xbios_call(void);
 void aes_vdi_call(void);
 void linea_call(uint16_t opcode);
 void linea_init(void);
+void linea_screen(void);   /* Line-A screen size and sshiftmd for M.rez */
 
 #endif

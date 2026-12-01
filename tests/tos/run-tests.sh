@@ -42,6 +42,13 @@ for cpu in 68000 68030; do
 	expect "GEMDOS/BIOS/XBIOS checks on a $cpu" 0 $code "$out" "ALL CHECKS PASSED"
 done
 
+out=$("$GEMRUN" "$WORK/TOSTEST.TOS" rez </dev/null 2>&1); code=$?
+expect "a mono monitor by default" 0 $code "$out" "Getrez 2, sshiftmd 2, mono monitor, 640x400 in 1 planes"
+out=$("$GEMRUN" -R low "$WORK/TOSTEST.TOS" rez </dev/null 2>&1); code=$?
+expect "-R low: a colour monitor in low res" 0 $code "$out" "Getrez 0, sshiftmd 0, colour monitor, 320x200 in 4 planes"
+out=$("$GEMRUN" -R medium "$WORK/TOSTEST.TOS" rez </dev/null 2>&1); code=$?
+expect "-R medium" 0 $code "$out" "Getrez 1, sshiftmd 1, colour monitor, 640x200 in 2 planes"
+
 out=$( (sleep 1; printf x) | "$GEMRUN" "$WORK/TOSTEST.TOS" timer 2>&1); code=$?
 expect "timer and VBL routines run while waiting for a key" 0 $code "$out" "ticks while waiting"
 

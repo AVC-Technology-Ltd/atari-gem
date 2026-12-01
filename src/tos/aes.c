@@ -18,17 +18,30 @@
 #include "gem/gem.h"
 #endif
 
+/* The screen as Line-A and sshiftmd describe it, for the resolution
+ * now in use. */
+void linea_screen(void)
+{
+	uint32_t v = LINEA_VARS;
+	int planes = M.rez == 0 ? 4 : M.rez == 1 ? 2 : 1;
+	int w = M.rez == 0 ? 320 : 640, h = M.rez == 2 ? 400 : 200;
+	int bpl = M.rez == 2 ? 80 : 160, cell = M.rez == 2 ? 16 : 8;
+	mem_w16(v - 0x2E, (uint16_t)cell);           /* V_CEL_HT */
+	mem_w16(v - 0x2C, (uint16_t)(w / 8 - 1));    /* V_CEL_MX */
+	mem_w16(v - 0x2A, (uint16_t)(h / cell - 1)); /* V_CEL_MY */
+	mem_w16(v - 0x28, (uint16_t)(cell * bpl));   /* V_CEL_WR */
+	mem_w16(v - 0x0C, (uint16_t)w);              /* V_REZ_HZ */
+	mem_w16(v - 0x04, (uint16_t)h);              /* V_REZ_VT */
+	mem_w16(v - 0x02, (uint16_t)bpl);            /* BYTES_LIN */
+	mem_w16(v + 0x00, (uint16_t)planes);         /* v_planes */
+	mem_w16(v + 0x02, (uint16_t)bpl);            /* v_lin_wr */
+	mem_w16(0x44C, (uint16_t)M.rez);             /* sshiftmd */
+}
+
 void linea_init(void)
 {
 	uint32_t v = LINEA_VARS;
-	/* Negative offsets: the screen as Line-A sees it (640x400 mono). */
-	mem_w16(v - 0x2E, 16);        /* V_CEL_HT */
-	mem_w16(v - 0x2C, 79);        /* V_CEL_MX */
-	mem_w16(v - 0x2A, 24);        /* V_CEL_MY */
-	mem_w16(v - 0x28, 16 * 80);   /* V_CEL_WR */
-	mem_w16(v - 0x0C, 640);       /* V_REZ_HZ */
-	mem_w16(v - 0x04, 400);       /* V_REZ_VT */
-	mem_w16(v - 0x02, 80);        /* BYTES_LIN */
+	linea_screen();
 	/* The VDI's own tables, as v_opnvwk and vq_extnd would give them for
 	 * this screen. Programs read the screen size from DEV_TAB. */
 	static const int16_t dev_tab[45] = {
@@ -47,9 +60,6 @@ void linea_init(void)
 	mem_w16(v - 0x25A, 320);      /* GCURX: the mouse */
 	mem_w16(v - 0x258, 200);      /* GCURY */
 	mem_w16(v - 0x256, 1);        /* M_HID_CT */
-	/* Positive offsets */
-	mem_w16(v + 0x00, 1);         /* v_planes */
-	mem_w16(v + 0x02, 80);        /* v_lin_wr */
 	/* Font header pointers and the routine table point at zeros. */
 	for (int i = 0; i < 3; i++)
 		mem_w32(LINEA_FONTS + 4u * (uint32_t)i, LINEA_FONTS + 0x40);

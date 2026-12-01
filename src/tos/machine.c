@@ -77,7 +77,8 @@ static uint8_t io_r8(uint32_t a)
 	case 0xFFFC00: case 0xFFFC04:
 		return 0x02;   /* keyboard and MIDI ACIAs: ready to send, no data */
 	case 0xFFFA01:
-		return 0x10;   /* MFP GPIP: mono monitor, disk done, no key waiting */
+		/* MFP GPIP: bit 7 clear for a mono monitor; disk done, no key */
+		return M.colour ? 0x90 : 0x10;
 	case 0xFF8201: return (uint8_t)(M.phys >> 16);
 	case 0xFF8203: return (uint8_t)(M.phys >> 8);
 	case 0xFF8205: case 0xFF8207: case 0xFF8209: {
@@ -158,6 +159,7 @@ void mem_w8(uint32_t a, uint8_t v)
 	if (a == 0xFF8260) {
 		if ((v & 3) != 3 && (v & 3) != M.rez) {
 			M.rez = v & 3;
+			linea_screen();
 			M.rez_changed = true;
 			M.screen_dirty = true;
 		}
@@ -436,7 +438,6 @@ static void build_low_memory(void)
 	mem_w32(0x432, MEMBOT);       /* _membot */
 	mem_w32(0x436, M.memtop);     /* _memtop */
 	mem_w32(0x43A, 0x237698AA);   /* memval2 */
-	mem_w16(0x44C, 2);            /* sshiftmd: monochrome */
 	mem_w32(0x44E, M.screen);     /* _v_bas_ad */
 	mem_w16(0x484, 0x0007);       /* conterm */
 	mem_w32(0x4BA, 0);            /* _hz_200 */
@@ -460,7 +461,7 @@ static void build_low_memory(void)
 	linea_init();
 }
 
-bool machine_init(uint32_t ram_size, int cpu)
+bool machine_init(uint32_t ram_size, int cpu, int rez)
 {
 	history_setup();
 	watch_setup();
@@ -476,7 +477,8 @@ bool machine_init(uint32_t ram_size, int cpu)
 	M.ram_size = ram_size;
 	M.screen = ram_size - 0x8000;   /* 32000 bytes, 256 aligned */
 	M.phys = M.screen;
-	M.rez = 2;
+	M.rez = rez >= 0 && rez <= 2 ? rez : 2;
+	M.colour = M.rez != 2;
 	static const uint16_t tos_palette[16] = {
 		0x777, 0x700, 0x070, 0x770, 0x007, 0x707, 0x077, 0x555,
 		0x333, 0x733, 0x373, 0x773, 0x337, 0x737, 0x377, 0x000,
