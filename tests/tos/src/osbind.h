@@ -78,6 +78,7 @@
 #define Bconstat(d)         TRAP_WW(13, 1, d)
 #define Getrez()            TRAP_W(14, 4)
 #define Kbdvbase()          TRAP_W(14, 34)
+#define Iorec(d)            TRAP_WW(14, 14, d)
 #define Supexec(f)          TRAP_WL(14, 38, f)
 #define Giaccess(d, r)      TRAP_WWW(14, 28, d, r)
 #define Dosound(p)          TRAP_WL(14, 32, p)

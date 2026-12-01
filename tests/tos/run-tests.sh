@@ -42,6 +42,9 @@ for cpu in 68000 68030; do
 	expect "GEMDOS/BIOS/XBIOS checks on a $cpu" 0 $code "$out" "ALL CHECKS PASSED"
 done
 
+out=$( (sleep 1; printf x) | "$GEMRUN" "$WORK/TOSTEST.TOS" iorec 2>&1); code=$?
+expect "keys reach the keyboard IOREC for programs that watch it" 0 $code "$out" "IOREC key \$002D0078"
+
 out=$("$GEMRUN" "$WORK/TOSTEST.TOS" busy </dev/null 2>&1); code=$?
 case $out in *stuck*) code="$code, but called stuck" ;; esac
 expect "a program polling the hardware is not taken as stuck" 0 "$code" "$out" "still running after 9 seconds"

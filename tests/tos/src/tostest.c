@@ -326,6 +326,29 @@ static long busy_poll(void)
 	return 0;
 }
 
+/* "iorec": wait for a key by watching the keyboard's IOREC, as games do,
+ * with no Bconin or Bconstat. */
+struct iorec { char *buf; short size, head, tail, low, high; };
+static int iorec_wait(void)
+{
+	volatile struct iorec *io = (struct iorec *)Iorec(1);
+	for (int i = 0; i < 300 && io->head == io->tail; i++)
+		Vsync();
+	if (io->head == io->tail) {
+		puts_("no key in the IOREC\r\n");
+		return 1;
+	}
+	short h = (short)(io->head + 4);
+	if (h >= io->size)
+		h = 0;
+	long k = *(long *)(io->buf + h);
+	io->head = h;
+	puts_("IOREC key $");
+	put_hex((unsigned long)k, 8);
+	puts_("\r\n");
+	return 0;
+}
+
 static int child(void)
 {
 	Supexec(hooks_on);      /* and ends without taking them off */
@@ -340,6 +363,8 @@ int main(void)
 		return child();
 	if (cmd[0] >= 4 && streq(cmd + 1, "ikbd"))
 		return ikbd_test();
+	if (cmd[0] >= 5 && streq(cmd + 1, "iorec"))
+		return iorec_wait();
 	if (cmd[0] >= 4 && streq(cmd + 1, "busy")) {
 		Supexec(busy_poll);
 		puts_("still running after 9 seconds\r\n");

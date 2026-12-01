@@ -8,6 +8,9 @@
 #define _GNU_SOURCE
 #include "tos.h"
 #include "machine.h"
+#ifdef HAVE_GEM
+#include "gem/gem.h"
+#endif
 
 #include <poll.h>
 #include <stdio.h>
@@ -254,9 +257,15 @@ static int read_byte(int timeout_ms)
 /* Read one host key, turning ANSI escape sequences into ST keys. */
 /* A key from the terminal: for Bconin, and as a press and a release for
  * programs that read the keyboard themselves. */
-static void push(uint32_t k)
+static void add_key(uint32_t k)
 {
 	pending[npending++] = k;
+	kbd_iorec_put(k);
+}
+
+static void push(uint32_t k)
+{
+	add_key(k);
 	uint8_t scan = (uint8_t)(k >> 16);
 	machine_ikbd_key(scan, true);
 	machine_ikbd_key(scan, false);
@@ -274,7 +283,7 @@ static bool fetch_key(int timeout_ms)
 			tos_log("input ended; stopping the program");
 			machine_exit(0);
 		}
-		pending[npending++] = key('\r');   /* not typed: no IKBD bytes */
+		add_key(key('\r'));   /* not typed: no IKBD bytes */
 		return true;
 	}
 	if (c == '\n')
@@ -329,9 +338,18 @@ static bool fetch_key(int timeout_ms)
  * Bconin, so take what the terminal typed for it. */
 void con_poll_keys(void)
 {
-	if ((!screen_window_mode || in_tty) && !eof_count && npending < 12 &&
-			machine_ikbd_wanted())
+	if (npending >= 12 || !(machine_ikbd_wanted() || bios_iorec_used()))
+		return;
+	if (screen_window_mode && !in_tty) {
+#ifdef HAVE_GEM
+		uint32_t k;
+		/* a GEM program's keys are for evnt_keybd and evnt_multi */
+		if (!aes_app_inited() && wl_present() && screen_key(&k, 0))
+			add_key(k);
+#endif
+	} else if (!eof_count) {
 		fetch_key(0);
+	}
 }
 
 bool con_in_ready(void)
@@ -342,7 +360,7 @@ bool con_in_ready(void)
 	if (screen_window_mode && !in_tty) {
 		uint32_t k;
 		if (screen_key(&k, 0)) {
-			pending[npending++] = k;
+			add_key(k);
 			return true;
 		}
 		if (wl_present())
@@ -358,7 +376,7 @@ uint32_t con_in(void)
 		uint32_t k;
 		while (M.running && !npending) {
 			if (screen_key(&k, -1))
-				pending[npending++] = k;
+				add_key(k);
 			else if (!wl_present())
 				break;
 		}
@@ -372,5 +390,6 @@ uint32_t con_in(void)
 	}
 	uint32_t k = pending[0];
 	memmove(pending, pending + 1, (size_t)--npending * sizeof(pending[0]));
+	kbd_iorec_take();
 	return k;
 }
