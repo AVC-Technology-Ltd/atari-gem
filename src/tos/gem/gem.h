@@ -95,6 +95,7 @@ void wl_cursor_update(void);     /* after screen_hides_cursor() changes */
 /* The program's hide count (graf_mouse M_OFF/M_ON, v_hide_c/v_show_c,
  * Line-A): above 0, no pointer over its windows, except dialogs. */
 void gem_mouse_hide(bool hide, bool reset);
+void screen_font_bitmaps(uint8_t f16[256][16], uint8_t f8[256][8]);   /* for Line-A */
 void gem_mouse_blank(bool blank);
 /* After a second close click that the program ignored: ask, and quit. */
 void gem_quit_check(void);

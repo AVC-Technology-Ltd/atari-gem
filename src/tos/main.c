@@ -346,6 +346,66 @@ static void on_signal(int sig)
 	alarm(3);
 }
 
+static int cmp_name(const void *a, const void *b)
+{
+	return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+/* The AUTO folder's programs after `prog`, in order, as TOS runs them;
+ * gives the last one's exit code. */
+static int run_rest_of_auto(const char *folder, const char *prog, int code)
+{
+	char self[NAME_MAX + 1];
+	const char *slash = strrchr(prog, '/');
+	snprintf(self, sizeof(self), "%s", slash ? slash + 1 : prog);
+	for (char *c = self; *c; c++)
+		*c = (char)toupper((unsigned char)*c);
+	DIR *d = opendir(folder);
+	if (!d)
+		return code;
+	char *names[64];
+	int n = 0;
+	struct dirent *de;
+	while ((de = readdir(d)) && n < 64) {
+		size_t l = strlen(de->d_name);
+		if (l < 5 || strcasecmp(de->d_name + l - 4, ".PRG") || !tos_fits_83(de->d_name))
+			continue;
+		char *u = strdup(de->d_name);
+		if (!u)
+			break;
+		for (char *c = u; *c; c++)
+			*c = (char)toupper((unsigned char)*c);
+		if (strcmp(u, self) > 0)
+			names[n++] = u;
+		else
+			free(u);
+	}
+	closedir(d);
+	qsort(names, (size_t)n, sizeof(names[0]), cmp_name);
+	for (int i = 0; i < n; i++) {
+		if (!stop_signal) {
+			char next[PATH_MAX], host[PATH_MAX];
+			snprintf(next, sizeof(next), "%s/%s", folder, names[i]);
+			/* the file's own spelling on the host */
+			DIR *dd = opendir(folder);
+			while (dd && (de = readdir(dd)))
+				if (!strcasecmp(de->d_name, names[i]))
+					snprintf(next, sizeof(next), "%s/%s", folder, de->d_name);
+			if (dd)
+				closedir(dd);
+			snprintf(host, sizeof(host), "%s", next);
+			int32_t bp = prg_load(host, "", 0, SYS_BASEPAGE);
+			if (bp >= 0) {
+				if (M.trace)
+					tos_log("AUTO: running %s", names[i]);
+				code = machine_run_program((uint32_t)bp);
+			}
+		}
+		free(names[i]);
+	}
+	return code;
+}
+
 int main(int argc, char **argv)
 {
 	static const struct option longopts[] = {
@@ -511,8 +571,10 @@ int main(int argc, char **argv)
 	 * drive's AUTO folder starts at the drive's root, as it does when an
 	 * ST boots: games there load their files with paths from A:\. */
 	char atari[PATH_MAX];
+	bool in_auto = false;
 	if (path_from_host(folder, atari, sizeof(atari))) {
-		if (strlen(atari) == 7 && !strcasecmp(atari + 2, "\\AUTO"))
+		in_auto = strlen(atari) == 7 && !strcasecmp(atari + 2, "\\AUTO");
+		if (in_auto)
 			atari[3] = 0;
 		drive_set_default(toupper((unsigned char)atari[0]) - 'A');
 		dsetpath(atari);
@@ -555,6 +617,10 @@ int main(int argc, char **argv)
 	signal(SIGTERM, on_signal);
 	signal(SIGHUP, on_signal);
 	int code = machine_run_program((uint32_t)bp);
+	/* At boot TOS runs every program in AUTO in turn: loaders there end
+	 * and leave the next one to start the game. */
+	if (in_auto)
+		code = run_rest_of_auto(folder, prog, code);
 	console_restore();
 	machine_free();
 	if (stop_signal) {

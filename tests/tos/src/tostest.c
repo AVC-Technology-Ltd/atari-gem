@@ -674,6 +674,178 @@ static int scroll_test(void)
 	return 0;
 }
 
+/* ---- Line-A ---- */
+
+char *la;
+long *la_fonts, *la_funcs;
+#define LW(o) (*(volatile short *)(la + (o)))
+#define LL(o) (*(volatile long *)(la + (o)))
+#define LA_CALL(n) __asm__ volatile(".dc.w 0xA00" #n : : : "d0", "d1", "d2", "a0", "a1", "a2", "memory")
+
+static void la_colour(short c)
+{
+	for (short p = 0; p < 4; p++)
+		LW(24 + 2 * p) = (c >> p) & 1;
+}
+
+static short la_get(short x, short y)
+{
+	short *pts = (short *)LL(12);
+	pts[0] = x;
+	pts[1] = y;
+	short c;
+	__asm__ volatile(".dc.w 0xA002\n\tmove.w %%d0,%0" : "=g"(c) : : "d0", "d1", "d2", "a0", "a1", "a2", "memory");
+	return c;
+}
+
+static void la_line(short x1, short y1, short x2, short y2)
+{
+	LW(38) = x1; LW(40) = y1; LW(42) = x2; LW(44) = y2;
+	LA_CALL(3);
+}
+
+static void la_rect(short x1, short y1, short x2, short y2)
+{
+	LW(38) = x1; LW(40) = y1; LW(42) = x2; LW(44) = y2;
+	LA_CALL(5);
+}
+
+short bitblt_block[38];
+static void la_bitblt(void)
+{
+	__asm__ volatile("move.l %%a6,-(%%sp)\n\tmove.l %0,%%a6\n\t.dc.w 0xA007\n\t"
+		"move.l (%%sp)+,%%a6" : : "d"(bitblt_block)
+		: "d1", "d2", "a0", "a1", "a2", "memory");
+}
+
+unsigned short sprite_def[37], sprite_save[5 + 64 * 4];
+static void la_sprite(short x, short y)
+{
+	__asm__ volatile("move.w %0,%%d0\n\tmove.w %1,%%d1\n\tmove.l %2,%%a0\n\t"
+		"move.l %3,%%a2\n\t.dc.w 0xA00D" : : "g"(x), "g"(y), "g"(sprite_def), "g"(sprite_save)
+		: "d0", "d1", "d2", "a0", "a1", "a2", "memory");
+}
+
+static void la_unsprite(void)
+{
+	__asm__ volatile("move.l %0,%%a2\n\t.dc.w 0xA00C" : : "g"(sprite_save)
+		: "d0", "d1", "d2", "a0", "a1", "a2", "memory");
+}
+
+short mfdb_screen[10];
+
+/* "linea": draw with each call and read the pixels back (low res). */
+static int linea_test(void)
+{
+	__asm__ volatile(".dc.w 0xA000\n\tmove.l %%a0,%0\n\tmove.l %%a1,%1\n\tmove.l %%a2,%2"
+		: "=g"(la), "=g"(la_fonts), "=g"(la_funcs) : : "d0", "d1", "d2", "a0", "a1", "a2", "memory");
+	check(LL(4) && LL(8) && LL(12) && LL(16) && LL(20),
+		"$A000: CONTRL, INTIN, PTSIN, INTOUT and PTSOUT are set");
+	char *f16 = (char *)la_fonts[2];
+	check(*(short *)(f16 + 82) == 16 && *(long *)(f16 + 76) != 0 &&
+		*(long *)((char *)la_fonts[0] + 84) == la_fonts[1],
+		"$A000: three system font headers, chained, the 8x16 one 16 high");
+	check(la_funcs[3] != 0, "$A000: the routine table");
+	LW(36) = 0;                       /* replace mode */
+	LL(46) = 0;                       /* solid */
+	LW(54) = 0;                       /* no clipping */
+	la_colour(0);
+	la_rect(0, 0, 319, 199);          /* clear the screen */
+
+	short *in = (short *)LL(8), *pts = (short *)LL(12), *ctl = (short *)LL(4);
+	in[0] = 5; pts[0] = 10; pts[1] = 10;
+	LA_CALL(1);
+	check(la_get(10, 10) == 5 && la_get(11, 10) == 0, "$A001/$A002: put and get a pixel");
+
+	la_colour(3);
+	LW(34) = (short)0xFFFF;
+	la_line(0, 20, 99, 20);
+	la_line(0, 30, 20, 50);
+	check(la_get(50, 20) == 3 && la_get(10, 40) == 3 && la_get(10, 41) == 0,
+		"$A003: lines");
+	LW(34) = (short)0xF0F0;
+	la_line(0, 25, 31, 25);
+	check(la_get(2, 25) == 3 && la_get(6, 25) == 0, "$A003: a line style");
+	LW(34) = (short)0xFFFF;
+
+	la_colour(6);
+	LW(38) = 5; LW(42) = 50; LW(40) = 60;
+	LA_CALL(4);
+	check(la_get(30, 60) == 6 && la_get(51, 60) == 0, "$A004: a horizontal line");
+
+	la_colour(7);
+	la_rect(100, 100, 120, 110);
+	check(la_get(110, 105) == 7 && la_get(121, 105) == 0, "$A005: a filled rectangle");
+	LW(54) = 1;
+	LW(56) = 0; LW(58) = 0; LW(60) = 104; LW(62) = 199;
+	la_colour(2);
+	la_rect(100, 112, 120, 114);
+	check(la_get(104, 113) == 2 && la_get(105, 113) == 0, "$A005: clipped");
+	LW(54) = 0;
+
+	la_colour(9);
+	ctl[1] = 3;
+	pts[0] = 200; pts[1] = 10; pts[2] = 240; pts[3] = 10; pts[4] = 220; pts[5] = 40;
+	for (short y = 10; y < 40; y++) {
+		LW(40) = y;
+		LA_CALL(6);
+	}
+	check(la_get(220, 20) == 9 && la_get(201, 35) == 0, "$A006: a filled polygon");
+
+	short *b = bitblt_block;
+	for (short i = 0; i < 38; i++)
+		b[i] = 0;
+	long scr = Logbase();
+	b[0] = 21; b[1] = 11; b[2] = 4;
+	b[5] = 0x0303; b[6] = 0x0303;     /* op 3, copy the source, for all */
+	b[7] = 100; b[8] = 100; *(long *)&b[9] = scr; b[11] = 8; b[12] = 160; b[13] = 2;
+	b[14] = 150; b[15] = 150; *(long *)&b[16] = scr; b[18] = 8; b[19] = 160; b[20] = 2;
+	la_bitblt();
+	check(la_get(160, 155) == 7 && la_get(172, 155) == 0, "$A007: a bit block");
+
+	mfdb_screen[0] = mfdb_screen[1] = 0;
+	*(long *)&ctl[7] = (long)mfdb_screen;
+	*(long *)&ctl[9] = (long)mfdb_screen;
+	LW(116) = 0;
+	in[0] = 3;
+	pts[0] = 100; pts[1] = 100; pts[2] = 120; pts[3] = 110;
+	pts[4] = 10; pts[5] = 150; pts[6] = 30; pts[7] = 160;
+	LA_CALL(E);
+	check(la_get(20, 155) == 7 && la_get(31, 155) == 0, "$A00E: copy a raster form");
+
+	la_colour(1);
+	la_line(250, 100, 290, 100);
+	la_line(290, 100, 290, 130);
+	la_line(290, 130, 250, 130);
+	la_line(250, 130, 250, 100);
+	la_colour(4);
+	in[0] = 1; pts[0] = 270; pts[1] = 115;
+	LA_CALL(F);
+	check(la_get(270, 115) == 4 && la_get(251, 101) == 4 && la_get(250, 110) == 1 &&
+		la_get(295, 115) == 0, "$A00F: seed fill inside a border");
+
+	sprite_def[0] = sprite_def[1] = 0;
+	sprite_def[2] = 1; sprite_def[3] = 0; sprite_def[4] = 15;
+	for (short i = 0; i < 16; i++) {
+		sprite_def[5 + 2 * i] = 0xFFFF;
+		sprite_def[6 + 2 * i] = 0xFF00;
+	}
+	la_sprite(60, 170);
+	short on = la_get(61, 171), off = la_get(70, 171);
+	la_unsprite();
+	check(on == 15 && off == 0 && la_get(61, 171) == 0, "$A00D/$A00C: draw and undraw a sprite");
+
+	LL(84) = *(long *)((char *)la_fonts[1] + 76);    /* the 8x8 font's bits */
+	LW(88) = 256;
+	LW(72) = 'A' * 8; LW(74) = 0; LW(80) = 8; LW(82) = 8;
+	LW(76) = 0; LW(78) = 190; LW(90) = 0; LW(106) = 1; LW(114) = 0;
+	LA_CALL(8);
+	puts_("$A008 text drew an A\r\n");
+
+	puts_(failures ? "SOME LINE-A CHECKS FAILED\r\n" : "LINE-A CHECKS PASSED\r\n");
+	return failures ? 1 : 0;
+}
+
 int main(void)
 {
 	char *cmd = _basepage + 0x80;
@@ -696,6 +868,8 @@ int main(void)
 		puts_("still running after 9 seconds\r\n");
 		return 0;
 	}
+	if (cmd[0] >= 5 && streq(cmd + 1, "linea"))
+		return linea_test();
 	if (cmd[0] >= 6 && streq(cmd + 1, "raster"))
 		return raster_test();
 	if (cmd[0] >= 6 && streq(cmd + 1, "scroll"))

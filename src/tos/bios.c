@@ -20,7 +20,7 @@
 /* Fixed tables in low RAM. */
 #define IOREC_AREA   0x0E40u   /* 2 x 14-byte IOREC */
 #define KEYTBL       0x0E60u   /* 3 pointers */
-#define KEYTBL_DATA  0x0F00u   /* 3 x 128 bytes */
+#define KEYTBL_DATA  0x1B40u   /* 3 x 128 bytes, clear of Line-A's variables */
 
 static const char unshift[128] =
 	"\0\0331234567890-=\b\tqwertyuiop[]\r\0asdfghjkl;'`\0\\zxcvbnm,./\0\0\0 ";

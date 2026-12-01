@@ -37,6 +37,7 @@ gemrun_src = [
 	'src/tos/psg.c',
 	'src/tos/mfp.c',
 	'src/tos/video.c',
+	'src/tos/linea.c',
 ]
 gemrun_deps = [dependency('threads'), cc.find_library('m', required: false)]
 gemrun_args = [musashi_args]

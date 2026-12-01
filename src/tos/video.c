@@ -370,6 +370,12 @@ bool video_vbl_due(uint64_t us)
 {
 	if (us < next_frame_us)
 		return false;
+	/* A host that fell behind gets the display finished first (for up
+	 * to a frame), or the lines below would keep the colours above. */
+	const struct timing *t = timing();
+	if (!M.in_os && us < next_frame_us + video_frame_us() &&
+			beam() < (uint64_t)(t->top + t->nlines) * (uint64_t)t->cpl)
+		return false;
 	bool raster = nlog > 0;
 	if (raster || done_raster) {
 		if (!same_frame() || raster != done_raster)

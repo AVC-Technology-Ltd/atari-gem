@@ -72,6 +72,18 @@ out=$("$GEMRUN" "$WORK/TOSTEST.TOS" busy </dev/null 2>&1); code=$?
 case $out in *stuck*) code="$code, but called stuck" ;; esac
 expect "a program polling the hardware is not taken as stuck" 0 "$code" "$out" "still running after 9 seconds"
 
+out=$("$GEMRUN" -R low "$WORK/TOSTEST.TOS" linea </dev/null 2>&1); code=$?
+expect "Line-A: variables, fonts and every drawing call" 0 $code "$out" "LINE-A CHECKS PASSED"
+
+# A program in AUTO runs the ones after it, as TOS does at boot.
+mkdir -p "$WORK/boot/AUTO"
+cp "$HERE/HELLO.TOS" "$WORK/boot/AUTO/0FIRST.PRG"
+cp "$HERE/HELLO.TOS" "$WORK/boot/AUTO/LOADER.PRG"
+cp "$HERE/HELLO.TOS" "$WORK/boot/AUTO/start.prg"
+out=$("$GEMRUN" -C "$WORK/boot" "$WORK/boot/AUTO/LOADER.PRG" </dev/null 2>&1); code=$?
+n=$(printf '%s\n' "$out" | grep -c "Hello, Atari world!")
+expect "an AUTO program is followed by the next one, not the one before" 0 $code "$n" "^2$"
+
 # Video: the VBL at the shifter's rate, and the screen as saved at the end.
 out=$("$GEMRUN" "$WORK/TOSTEST.TOS" vbl </dev/null 2>&1); code=$?
 expect "the VBL comes 71 times a second in mono" 0 $code "$out" "VBL 71 Hz"
