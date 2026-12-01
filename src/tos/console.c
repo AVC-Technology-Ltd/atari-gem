@@ -276,6 +276,12 @@ static bool fetch_key(int timeout_ms)
 	int c = read_byte(timeout_ms);
 	if (c == -1)
 		return false;
+	if (c == -2 && screen_window_mode && wl_present()) {
+		/* in a window the keyboard is the window's: stdin running out
+		 * (a desktop started with < /dev/null) means nothing */
+		eof_count = 1;
+		return false;
+	}
 	if (c == -2) {
 		/* Input ran out (piped). Give Return a few times so "press a key"
 		 * prompts end, then stop the program instead of spinning. */

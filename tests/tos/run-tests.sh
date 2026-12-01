@@ -26,7 +26,7 @@ out=$("$GEMRUN" "$WORK/HELLO.TOS" </dev/null 2>&1); code=$?
 expect "hello" 0 $code "$out" "Hello, Atari world!"
 
 out=$("$GEMRUN" "$WORK/CRASH.TOS" </dev/null 2>&1); code=$?
-expect "crash gives 5 bombs" 251 $code "$out" "5 bombs (division by zero)"
+expect "a division by zero is ignored, and an illegal instruction gives 4 bombs" 252 $code "$out" "4 bombs (illegal instruction)"
 
 out=$("$GEMRUN" "$WORK/FALCON.TOS" </dev/null 2>&1); code=$?
 expect "a Falcon program's crash says it needs a Falcon" 248 $code "$out" "need an Atari Falcon"
