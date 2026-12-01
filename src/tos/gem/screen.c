@@ -499,7 +499,7 @@ bool wl_present(void)
 bool screen_hides_cursor(void)
 {
 	uint32_t vec = mem_r32(0x0E80);
-	return scr_win && vec != RTS_ADDR && vec != 0;
+	return scr_win && ((vec != RTS_ADDR && vec != 0) || machine_ikbd_wanted());
 }
 
 /* The pointer over the screen window, as IKBD mouse packets: relative

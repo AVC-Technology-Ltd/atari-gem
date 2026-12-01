@@ -92,10 +92,11 @@ static int acia_head, acia_n;
 static uint8_t acia_last;
 static bool acia_polled;     /* the program has read $FFFC02 */
 
+static bool raw_ikbd(void);
+
 bool machine_ikbd_wanted(void)
 {
-	return acia_polled || mem_r32(0x118) != ACIA_ROUTINE ||
-		mem_r32(KBDVECS + 32) != IKBDSYS_ROUTINE;
+	return raw_ikbd();
 }
 
 void machine_ikbd_key(uint8_t scan, bool down)
@@ -989,20 +990,44 @@ static bool interrupt(uint32_t handler, int level, int vector)
 	return true;
 }
 
+/* Does the program take IKBD bytes itself (its own $118 handler or
+ * ikbdsys, or reading $FFFC02), rather than through TOS's vectors? */
+static bool raw_ikbd(void)
+{
+	return acia_polled || mem_r32(0x118) != ACIA_ROUTINE ||
+		mem_r32(KBDVECS + 32) != IKBDSYS_ROUTINE;
+}
+
 bool machine_mouse_packet(uint8_t header, int dx, int dy)
 {
-	uint32_t vec = mem_r32(0x0E80);
-	if (vec == RTS_ADDR || vec == 0 || M.ram[IKBD_BUSY])
-		return false;
 	if (dx < -128) dx = -128;
 	if (dx > 127) dx = 127;
 	if (dy < -128) dy = -128;
 	if (dy > 127) dy = 127;
+	uint32_t vec = mem_r32(0x0E80);
+	bool to_vec = vec != RTS_ADDR && vec != 0;
+	bool raw = raw_ikbd();
+	if (raw) {
+		/* the packet as the IKBD sends it, through the ACIA */
+		if (acia_n + 3 > (int)sizeof(acia_q))
+			return false;
+		for (int i = 0; i < 3; i++) {
+			uint8_t b = i == 0 ? header : (uint8_t)(int8_t)(i == 1 ? dx : dy);
+			acia_q[(acia_head + acia_n++) % (int)sizeof(acia_q)] = b;
+		}
+		mfp_set_acia(true);
+		/* a program that only chains $118 on to TOS still has its
+		 * mouse vector called */
+		if (!to_vec || M.ram[IKBD_BUSY] || mem_r32(KBDVECS + 32) != IKBDSYS_ROUTINE)
+			return true;
+	} else if (!to_vec || M.ram[IKBD_BUSY]) {
+		return false;
+	}
 	M.ram[IKBD_PACKET] = header;
 	M.ram[IKBD_PACKET + 1] = (uint8_t)(int8_t)dx;
 	M.ram[IKBD_PACKET + 2] = (uint8_t)(int8_t)dy;
 	if (!interrupt(IKBD_ROUTINE, 6, 70))
-		return false;
+		return raw;               /* the ACIA has it anyway */
 	M.ram[IKBD_BUSY] = 1;
 	return true;
 }
@@ -1147,6 +1172,56 @@ int machine_wait_slice(int timeout_ms)
 	return timeout_ms < 0 || until < timeout_ms ? until : timeout_ms;
 }
 
+/* GEMRUN_MOUSE="ms:what,..." plays mouse events with no window, for
+ * testing: at that many ms after the start, "down", "up", "click" (down,
+ * then up 100 ms later) or "move:dx:dy". */
+static void scripted_mouse(void)
+{
+	static const char *next;
+	static bool parsed;
+	static int btn;
+	static uint64_t up_at;
+	if (!parsed) {
+		parsed = true;
+		next = getenv("GEMRUN_MOUSE");
+	}
+	uint64_t t = now_ms() - M.start_ms;
+	if (up_at && t >= up_at) {
+		if (machine_mouse_packet(0xF8, 0, 0)) {
+			btn = 0;
+			up_at = 0;
+		}
+		return;
+	}
+	if (!next || !*next)
+		return;
+	unsigned long at = strtoul(next, NULL, 10);
+	if (t < at)
+		return;
+	const char *what = strchr(next, ':');
+	const char *end = strchr(next, ',');
+	if (!what || (end && what > end)) {
+		next = end ? end + 1 : NULL;
+		return;
+	}
+	what++;
+	int dx = 0, dy = 0, nb = btn;
+	if (!strncmp(what, "down", 4) || !strncmp(what, "click", 5))
+		nb = 2;                   /* the left button */
+	else if (!strncmp(what, "up", 2))
+		nb = 0;
+	else if (!strncmp(what, "move:", 5))
+		sscanf(what + 5, "%d:%d", &dx, &dy);
+	if (!machine_mouse_packet((uint8_t)(0xF8 | nb), dx, dy))
+		return;                   /* try again next time */
+	if (M.trace)
+		tos_log("scripted mouse: %.*s", (int)(end ? end - what : (long)strlen(what)), what);
+	btn = nb;
+	if (!strncmp(what, "click", 5))
+		up_at = t + 100;
+	next = end ? end + 1 : NULL;
+}
+
 /* Between slices of 68000 time: keep the windows alive, and notice a
  * program that has stopped calling TOS for a long while. */
 static uint64_t stuck_after = 8000;
@@ -1156,6 +1231,7 @@ void machine_idle(void)
 	static uint64_t last;
 	if (!M.in_os) {
 		con_poll_keys();
+		scripted_mouse();
 		machine_tick();
 	}
 	uint64_t now = now_ms();
