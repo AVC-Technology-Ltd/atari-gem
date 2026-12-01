@@ -683,7 +683,9 @@ static void aes_do(uint32_t pb)
 		return;
 	}
 	case 77:                                          /* graf_handle */
-		IO(0, 1); IO(1, 8); IO(2, 16); IO(3, 16); IO(4, 16);
+		/* the character cell: 8x8 on an ST's colour screen */
+		IO(0, 1); IO(1, 8); IO(2, st_screen_size && M.rez != 2 ? 8 : 16);
+		IO(3, 16); IO(4, 16);
 		return;
 	case 78:                                          /* graf_mouse */
 		if (II(0) == 256 || II(0) == 257) {           /* M_OFF, M_ON */

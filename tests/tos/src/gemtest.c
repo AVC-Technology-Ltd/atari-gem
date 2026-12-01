@@ -430,6 +430,14 @@ int main(void)
 		work_in[i] = 1;
 	work_in[10] = 2;
 	v_opnvwk(work_in, &vh, work_out);
+	if (has_word("SCREEN")) {
+		/* started with -R low: GEM says the screen is an ST's low res */
+		short ok = work_out[0] == 319 && work_out[1] == 199 && work_out[13] == 16 && ch == 8;
+		Cconws(ok ? "SCREEN LOW OK\r\n" : "SCREEN NOT LOW\r\n");
+		v_clsvwk(vh);
+		appl_exit();
+		return ok ? 0 : 1;
+	}
 	if (has_word("EMBED")) {
 		/* a box holding an object the program draws itself (G_USERDEF) */
 		static USERBLK ub = {user_draw, 0x1234L};

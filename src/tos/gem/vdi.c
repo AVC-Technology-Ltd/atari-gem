@@ -1325,6 +1325,13 @@ static void open_workstation(bool virtual_ws)
 		IO(i, work_out[i]);
 	IO(0, screen_w - 1);
 	IO(1, screen_h - 1);
+	if (st_screen_size) {
+		/* the ST screen the program was started on: games such as Little
+		 * Computer People check it is low res */
+		IO(0, M.rez == 0 ? 319 : 639);
+		IO(1, M.rez == 2 ? 399 : 199);
+		IO(13, M.rez == 0 ? 16 : M.rez == 1 ? 4 : 2);
+	}
 	/* Character, line and marker sizes, smallest then largest. */
 	static const int16_t pts[12] = {5, 4, 7, 13, 1, 0, 40, 0, 15, 11, 120, 88};
 	for (int i = 0; i < 12; i++)
@@ -1396,7 +1403,11 @@ static void vdi_do(int op, int sub, int handle, int nptsin, int nintin)
 	case 2: case 101: ws[handle].used = false; break;  /* close */
 	case 3: case 4: break;                             /* clear, update */
 	case 5:                                            /* escapes */
-		if (sub == 1) { IO(0, screen_h / 16); IO(1, screen_w / 8); nout(0, 2); }
+		if (sub == 1 && st_screen_size) {                  /* vq_chcells */
+			IO(0, 25); IO(1, M.rez == 0 ? 40 : 80); nout(0, 2);
+		} else if (sub == 1) {
+			IO(0, screen_h / 16); IO(1, screen_w / 8); nout(0, 2);
+		}
 		break;
 	case 6: {                                          /* v_pline */
 		struct poly p;
@@ -1547,7 +1558,7 @@ static void vdi_do(int op, int sub, int handle, int nptsin, int nintin)
 			IO(0, 4);       /* screen type */
 			IO(1, NCOLORS); /* background colours */
 			IO(2, 0x3F);    /* text effects */
-			IO(4, PLANES);
+			IO(4, st_screen_size ? (M.rez == 0 ? 4 : M.rez == 1 ? 2 : 1) : PLANES);
 			IO(5, 1);       /* lookup table */
 			IO(6, 1000);    /* raster speed */
 			IO(7, 1);       /* contour fill */
