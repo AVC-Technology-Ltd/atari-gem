@@ -263,6 +263,7 @@ int32_t xbios_call(void)
 		return 0;
 	}
 	case 39: return 0;                         /* Puntaes */
+	case 41: return 3;                         /* Floprate: 3 ms steps */
 	case 64: return 0;                         /* Blitmode: no blitter */
 	default:
 		/* Videl, DSP and sound DMA calls: a Falcon program. Many check
