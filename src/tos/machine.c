@@ -109,10 +109,14 @@ static uint8_t acia_read(void)
 
 /* Hardware registers. Most read as zero, but a few that programs poll in
  * a loop must move, or the program would wait for ever. */
+static uint64_t last_io_ms;    /* when the program last read hardware */
+
 static uint8_t io_r8(uint32_t a)
 {
 	M.last_io = a;
-	uint64_t us = (now_ms() - M.start_ms) * 1000;
+	uint64_t now = now_ms();
+	last_io_ms = now;
+	uint64_t us = (now - M.start_ms) * 1000;
 	switch (a) {
 	case 0xFFFC00:
 		/* keyboard ACIA: ready to send; a byte waiting sets RDRF and IRQ */
@@ -1105,6 +1109,13 @@ void machine_idle(void)
 	gem_idle();
 	if (M.in_os || now - M.last_os_ms < stuck_after || !M.running)
 		return;
+	/* Games and demos make no TOS calls for minutes on end: one that reads
+	 * the hardware, or has its own timer, VBL or keyboard routines, is
+	 * running, not stuck. */
+	if (now - last_io_ms < 1000 || wants_ticks() || machine_ikbd_wanted()) {
+		M.last_os_ms = now;
+		return;
+	}
 	char name[64];
 	snprintf(name, sizeof(name), "%s", gemrun_program_name());
 	char *dot = strrchr(name, '.');
