@@ -55,6 +55,7 @@ enum stub {
 	STUB_COUNT = STUB_CRASH + 10,
 };
 #define RTS_ADDR         (ROM_BASE + 0x80u)  /* a lone RTS */
+#define RTE_ADDR         (ROM_BASE + 0x84u)  /* a lone RTE */
 #define STUB_AREA        (ROM_BASE + 0x100u)
 #define STUB_ADDR(n)     (STUB_AREA + 4u * (uint32_t)(n))
 

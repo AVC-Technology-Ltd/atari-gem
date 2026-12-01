@@ -392,6 +392,7 @@ static void build_rom(void)
 		rom_w16(STUB_ADDR(i) + 2, 0x4E73); /* RTE */
 	}
 	rom_w16(RTS_ADDR, 0x4E75);
+	rom_w16(RTE_ADDR, 0x4E73);
 
 	/* The keyboard interrupt, for mouse packets: call the mouse vector
 	 * with a0 pointing at the packet, as the IKBD handler does. */
@@ -507,6 +508,9 @@ static void build_low_memory(void)
 	for (int v = 32; v < 48; v++)
 		mem_w32(4u * v, STUB_ADDR(STUB_TRAP_OTHER));
 	mem_w32(4u * 10, STUB_ADDR(STUB_LINEA));
+	/* TOS ignores a division by zero: its vector is a lone RTE, and
+	 * games (Space Harrier) divide by zero and carry on. */
+	mem_w32(4u * 5, RTE_ADDR);
 	mem_w32(4u * 33, STUB_ADDR(STUB_GEMDOS));
 	mem_w32(4u * 34, STUB_ADDR(STUB_AES_VDI));
 	mem_w32(4u * 45, STUB_ADDR(STUB_BIOS));
