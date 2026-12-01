@@ -549,8 +549,12 @@ static void run_atari_program(struct server *s, const char *path)
 	char cmd[4096], gemrun[PATH_MAX];
 	find_gemrun(gemrun, sizeof(gemrun));
 	const char *ext = strrchr(path, '.');
+	/* .TOS programs get a window too: on an ST they use the whole
+	 * screen, and many (games especially) draw on it. Only .TTP ones,
+	 * which take a command line, stay in a terminal. */
 	bool windowed = ext && (strcasecmp(ext, ".prg") == 0 ||
-		strcasecmp(ext, ".app") == 0 || strcasecmp(ext, ".gtp") == 0);
+		strcasecmp(ext, ".app") == 0 || strcasecmp(ext, ".gtp") == 0 ||
+		strcasecmp(ext, ".tos") == 0);
 
 	/* Double-clicking a program that is already open does not start a
 	 * second copy. */
@@ -597,7 +601,7 @@ static void run_atari_program(struct server *s, const char *path)
 
 	/* GEM programs (.PRG, .APP, .GTP) open their own windows on the
 	 * desktop, and so does the screen of any that turn out not to use
-	 * GEM; TOS ones (.TOS, .TTP) talk to a terminal. */
+	 * GEM, and .TOS ones; .TTP ones talk to a terminal. */
 	if (windowed) {
 		spawn_argv(argv);
 		return;

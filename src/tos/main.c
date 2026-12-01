@@ -507,9 +507,13 @@ int main(int argc, char **argv)
 		return 1;
 	}
 
-	/* Start in the program's folder, as the desktop does. */
+	/* Start in the program's folder, as the desktop does. A program in a
+	 * drive's AUTO folder starts at the drive's root, as it does when an
+	 * ST boots: games there load their files with paths from A:\. */
 	char atari[PATH_MAX];
 	if (path_from_host(folder, atari, sizeof(atari))) {
+		if (strlen(atari) == 7 && !strcasecmp(atari + 2, "\\AUTO"))
+			atari[3] = 0;
 		drive_set_default(toupper((unsigned char)atari[0]) - 'A');
 		dsetpath(atari);
 	}
