@@ -42,6 +42,12 @@ for cpu in 68000 68030; do
 	expect "GEMDOS/BIOS/XBIOS checks on a $cpu" 0 $code "$out" "ALL CHECKS PASSED"
 done
 
+for m in mouse mousevec; do
+	out=$(GEMRUN_MOUSE="300:click,700:move:5:-3" "$GEMRUN" "$WORK/TOSTEST.TOS" $m </dev/null 2>&1); code=$?
+	expect "a click and a move reach the program's own $m" 0 $code "$out" \
+		"got \$FA \$00 \$00 \$F8 \$00 \$00 \$F8 \$05 \$FD"
+done
+
 out=$( (sleep 1; printf x) | "$GEMRUN" "$WORK/TOSTEST.TOS" iorec 2>&1); code=$?
 expect "keys reach the keyboard IOREC for programs that watch it" 0 $code "$out" "IOREC key \$002D0078"
 

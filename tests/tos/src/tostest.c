@@ -266,13 +266,13 @@ static int rez_report(void)
 }
 
 /* The keyboard as games read it: bytes from the IKBD through the ACIA. */
-volatile unsigned char got[8];
+volatile unsigned char got[16];
 volatile short ngot;
 long old_ikbdsys;
 static void my_ikbdsys(void)
 {
 	unsigned char b = *(volatile unsigned char *)0xFFFC02;
-	if (ngot < 8)
+	if (ngot < 16)
 		got[ngot++] = b;
 }
 
@@ -474,6 +474,52 @@ static int sound_test(const char *what)
 	return 0;
 }
 
+/* The mouse vector, as TOS calls it: a0 points at the packet. */
+extern void my_mousevec(void);
+__asm__(
+	"	.text\n"
+	"	.globl my_mousevec\n"
+	"my_mousevec:\n"
+	"	move.l %a1,-(%sp)\n"
+	"	lea got,%a1\n"
+	"	add.w ngot,%a1\n"
+	"	cmp.w #13,ngot\n"
+	"	bgt.s 1f\n"
+	"	move.b (%a0),(%a1)+\n"
+	"	move.b 1(%a0),(%a1)+\n"
+	"	move.b 2(%a0),(%a1)+\n"
+	"	addq.w #3,ngot\n"
+	"1:	move.l (%sp)+,%a1\n"
+	"	rts\n");
+
+long old_mousevec;
+static long mousevec_on(void)
+{
+	long *kv = (long *)Kbdvbase();
+	old_mousevec = kv[4];
+	kv[4] = (long)my_mousevec;
+	return 0;
+}
+
+static long mousevec_off(void)
+{
+	((long *)Kbdvbase())[4] = old_mousevec;
+	return 0;
+}
+
+/* "mouse": a click and a move (GEMRUN_MOUSE plays them) through the
+ * program's own ikbdsys, as raw IKBD bytes. "mousevec": the same through
+ * the mouse vector. */
+static int mouse_test(int raw)
+{
+	Supexec(raw ? ikbdsys_on : mousevec_on);
+	for (int i = 0; i < 100 && ngot < 9; i++)
+		Vsync();
+	Supexec(raw ? ikbdsys_off : mousevec_off);
+	put_got(raw ? "ikbdsys got" : "mousevec got");
+	return 0;
+}
+
 static int child(void)
 {
 	Supexec(hooks_on);      /* and ends without taking them off */
@@ -492,6 +538,10 @@ int main(void)
 		return sound_test(cmd + 1);
 	if (cmd[0] >= 6 && streq(cmd + 1, "stereo"))
 		return sound_test(cmd + 1);
+	if (cmd[0] >= 5 && streq(cmd + 1, "mouse"))
+		return mouse_test(1);
+	if (cmd[0] >= 8 && streq(cmd + 1, "mousevec"))
+		return mouse_test(0);
 	if (cmd[0] >= 5 && streq(cmd + 1, "iorec"))
 		return iorec_wait();
 	if (cmd[0] >= 4 && streq(cmd + 1, "busy")) {
