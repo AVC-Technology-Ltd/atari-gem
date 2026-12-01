@@ -52,6 +52,37 @@ static void tables_init(void)
 	}
 }
 
+/* The keyboard's IOREC: keys Bconin will give, as programs that look at
+ * the buffer themselves expect them (head and tail are byte offsets; a
+ * key is a long, scancode << 16 | ASCII). */
+static bool iorec_used;
+
+bool bios_iorec_used(void)
+{
+	return iorec_used;
+}
+
+void kbd_iorec_put(uint32_t key)
+{
+	uint32_t r = IOREC_AREA + 14, buf = mem_r32(r);
+	uint16_t size = mem_r16(r + 4), head = mem_r16(r + 6), tail = mem_r16(r + 8);
+	if (!buf || size < 8)
+		return;
+	uint16_t next = (uint16_t)((tail + 4) % size);
+	if (next == head)
+		return;                   /* full */
+	mem_w32(buf + next, key);
+	mem_w16(r + 8, next);
+}
+
+void kbd_iorec_take(void)
+{
+	uint32_t r = IOREC_AREA + 14;
+	uint16_t size = mem_r16(r + 4), head = mem_r16(r + 6), tail = mem_r16(r + 8);
+	if (size >= 8 && head != tail)
+		mem_w16(r + 6, (uint16_t)((head + 4) % size));
+}
+
 int32_t bios_call(void)
 {
 	int fn = arg_w(0);
@@ -196,7 +227,10 @@ int32_t xbios_call(void)
 	}
 	case 11: case 13: case 26: return 0;       /* MFP interrupts */
 	case 12: return 0;                         /* Midiws */
-	case 14: return (int32_t)(IOREC_AREA + (arg_w(2) == 1 ? 14 : 0)); /* Iorec */
+	case 14:                                   /* Iorec */
+		if (arg_w(2) == 1)
+			iorec_used = true;
+		return (int32_t)(IOREC_AREA + (arg_w(2) == 1 ? 14 : 0));
 	case 15: return 0;                         /* Rsconf */
 	case 16: return (int32_t)KEYTBL;           /* Keytbl */
 	case 17: return (int32_t)((uint32_t)random() & 0xFFFFFF); /* Random */
