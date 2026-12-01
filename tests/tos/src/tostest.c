@@ -214,8 +214,19 @@ static int timer_wait(void)
 	return timer_count >= 5 && queue_count >= 5 ? 0 : 1;
 }
 
+/* Supervisor mode: a sum of the vectors and VBL slots a program hooks. */
+static long hook_state(void)
+{
+	long sum = *(long *)0x400 + (*(long *)0x70 << 1);
+	long *q = *(long **)0x456;
+	for (short i = 0; i < *(short *)0x454; i++)
+		sum = (sum << 1) + q[i];
+	return sum;
+}
+
 static int child(void)
 {
+	Supexec(hooks_on);      /* and ends without taking them off */
 	puts_("child: running, returning 42\r\n");
 	return 42;
 }
@@ -358,7 +369,9 @@ int main(void)
 
 	/* Processes */
 	char tail[8] __attribute__((aligned(4))) = {5, 'c', 'h', 'i', 'l', 'd', 0};
+	long hooks = Supexec(hook_state);
 	check(Pexec(0, "TOSTEST.TOS", tail, 0L) == 42, "Pexec runs a child that returns 42");
+	check(Supexec(hook_state) == hooks, "the child's timer and VBL hooks are gone once it ends");
 	check(Super(1L) == 0, "still in user mode after the child");
 
 	puts_("date word: ");
