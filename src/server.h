@@ -82,6 +82,7 @@ enum view_mode { VIEW_ICONS, VIEW_TEXT };
 struct config {
 	int desk_colour;
 	bool hover_menus;
+	int atari_rez;              /* -1 automatic, else 0 low, 1 medium, 2 high */
 	enum view_mode view;
 	enum sort_key sort;
 	struct accessory accessories[MAX_ACCESSORIES];
@@ -228,6 +229,7 @@ enum menu_cmd {
 	CMD_SORT,             /* + sort key in arg */
 	CMD_DESK_COLOUR,      /* + index in arg */
 	CMD_HOVER_MENUS,
+	CMD_ATARI_REZ,        /* + -1 automatic or 0..2 in arg */
 	CMD_TIDY_DESKTOP,
 	CMD_CLIENT,           /* a GEM program's item: title << 8 | item */
 };

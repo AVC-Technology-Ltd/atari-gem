@@ -7,6 +7,7 @@
  *
  *   desk_colour=Meadow
  *   hover_menus=true
+ *   atari_rez=auto        (auto | low | medium | high: Atari programs' screen)
  *   view=icons            (icons | text)
  *   sort=name             (name | date | size | type)
  *   terminal=foot
@@ -67,10 +68,13 @@ static void add_accessory(struct config *cfg, const char *name, const char *cmd)
 	snprintf(a->command, sizeof(a->command), "%s", cmd);
 }
 
+static const char *atari_rez_names[3] = {"low", "medium", "high"};
+
 static void defaults(struct config *cfg)
 {
 	cfg->desk_colour = 0;
 	cfg->hover_menus = true;
+	cfg->atari_rez = -1;
 	cfg->view = VIEW_ICONS;
 	cfg->sort = SORT_NAME;
 	snprintf(cfg->cpx_folder, sizeof(cfg->cpx_folder), "%s/CPX", GEMDESK_DATADIR);
@@ -131,6 +135,11 @@ void config_load(struct config *cfg)
 					cfg->desk_colour = i;
 		} else if (strcmp(k, "hover_menus") == 0) {
 			cfg->hover_menus = parse_bool(v);
+		} else if (strcmp(k, "atari_rez") == 0) {
+			cfg->atari_rez = -1;
+			for (int i = 0; i < 3; i++)
+				if (strcasecmp(v, atari_rez_names[i]) == 0)
+					cfg->atari_rez = i;
 		} else if (strcmp(k, "view") == 0) {
 			cfg->view = strcasecmp(v, "text") == 0 ? VIEW_TEXT : VIEW_ICONS;
 		} else if (strcmp(k, "sort") == 0) {
@@ -196,6 +205,8 @@ void config_save(struct config *cfg)
 	fprintf(f, "# GEM Desktop settings. Edit while logged out, or from a terminal.\n");
 	fprintf(f, "desk_colour=%s\n", desk_colours[cfg->desk_colour].name);
 	fprintf(f, "hover_menus=%s\n", cfg->hover_menus ? "true" : "false");
+	fprintf(f, "atari_rez=%s\n",
+		cfg->atari_rez >= 0 && cfg->atari_rez < 3 ? atari_rez_names[cfg->atari_rez] : "auto");
 	fprintf(f, "view=%s\n", cfg->view == VIEW_TEXT ? "text" : "icons");
 	fprintf(f, "sort=%s\n", sort_names[cfg->sort]);
 	fprintf(f, "terminal=%s\n", cfg->terminal);

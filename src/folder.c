@@ -582,13 +582,18 @@ static void run_atari_program(struct server *s, const char *path)
 	argv[argc++] = gemrun;
 	if (windowed)
 		argv[argc++] = "-w";
-	/* Programs on a floppy image, and those in an AUTO folder (which run
-	 * before GEM, on an ST booting from the disk), are mostly games, demos
-	 * and art programs made for a colour monitor: start them in low res.
-	 * Programs on the hard disk keep the desktop's high res. */
-	if (root || in_auto_folder(path)) {
+	/* Options > ST Low/Medium/High picks the screen for every program.
+	 * Left on Automatic, programs on a floppy image, and those in an AUTO
+	 * folder (which run before GEM, on an ST booting from the disk), start
+	 * in low res: they are mostly games, demos and art programs made for a
+	 * colour monitor. Programs on the hard disk keep high res. */
+	static const char *rez_names[3] = {"low", "medium", "high"};
+	int rez = s->cfg.atari_rez;
+	if (rez < 0 && (root || in_auto_folder(path)))
+		rez = 0;
+	if (rez >= 0 && rez < 3) {
 		argv[argc++] = "-R";
-		argv[argc++] = "low";
+		argv[argc++] = (char *)rez_names[rez];
 	}
 	if (root) {
 		argv[argc++] = "-d";
