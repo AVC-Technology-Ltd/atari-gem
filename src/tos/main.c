@@ -104,7 +104,7 @@ static const char *disk_open(const char *image, int drive)
 	}
 	/* by the file's own mode too, so it holds even when run as root */
 	struct stat st;
-	k->read_only = access(k->image, W_OK) != 0 ||
+	k->read_only = k->f.read_only || access(k->image, W_OK) != 0 ||
 		(stat(k->image, &st) == 0 && !(st.st_mode & 0222));
 	k->sig = floppy_dir_signature(k->dir);
 	ndisks++;
@@ -126,7 +126,7 @@ static bool disk_open_raw(const char *image, int drive)
 		return false;
 	}
 	struct stat st;
-	k->read_only = access(k->image, W_OK) != 0 ||
+	k->read_only = k->f.read_only || access(k->image, W_OK) != 0 ||
 		(stat(k->image, &st) == 0 && !(st.st_mode & 0222));
 	ndisks++;
 	return true;
@@ -297,7 +297,7 @@ static void usage(FILE *f)
 "Drive C: is the program's folder unless -C or -d says otherwise.\n"
 "\n"
 "PROGRAM can be an Atari path such as A:\\GAME.PRG on a mapped drive, or a\n"
-"floppy image (.ST, .MSA, .DIM): the image becomes drive A: and the program\n"
+"floppy image (.ST, .MSA, .DIM, .STX): the image becomes drive A: and the program\n"
 "on it is run (name it after the image if there are several).\n"
 "\n"
 "  -a IMAGE       use a floppy image as drive A: (changes are saved back)\n"

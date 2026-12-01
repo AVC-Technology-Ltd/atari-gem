@@ -2,7 +2,7 @@
  * Copyright (c) 2026 AVC Technology Ltd
  * SPDX-License-Identifier: MIT
  *
- * gemdisk: look inside Atari floppy images (.ST, .MSA, .DIM), copy their
+ * gemdisk: look inside Atari floppy images (.ST, .MSA, .DIM, .STX), copy their
  * files out, put files in, or make a blank disk.
  */
 #define _GNU_SOURCE
@@ -26,9 +26,10 @@ static void usage(FILE *f)
 "  list IMAGE            show the files on the disk\n"
 "  extract IMAGE FOLDER  copy the disk's files into FOLDER\n"
 "  store IMAGE FOLDER    replace the disk's files with FOLDER's\n"
-"  new IMAGE             make a blank 720 KB disk (.st, .msa or .dim)\n"
+"  new IMAGE             make a blank 720 KB disk (.st, .msa, .dim or .stx)\n"
 "\n"
-"Images can be .ST (raw), .MSA (Magic Shadow Archiver) or .DIM (FastCopy).\n", f);
+"Images can be .ST (raw), .MSA (Magic Shadow Archiver), .DIM (FastCopy)\n"
+"or .STX (Pasti; copy-protected ones are read-only).\n", f);
 }
 
 static void list_tree(const char *dir, const char *prefix, int *files, long long *bytes)
@@ -101,6 +102,8 @@ int main(int argc, char **argv)
 			fmt = FLOPPY_MSA;
 		else if (dot && strcasecmp(dot, ".dim") == 0)
 			fmt = FLOPPY_DIM;
+		else if (dot && strcasecmp(dot, ".stx") == 0)
+			fmt = FLOPPY_STX;
 		if (access(image, F_OK) == 0) {
 			fprintf(stderr, "gemdisk: %s already exists\n", image);
 			return 1;
@@ -128,13 +131,15 @@ int main(int argc, char **argv)
 			fprintf(stderr, "gemdisk: %s\n", err);
 			rc = 1;
 		} else {
-			static const char *fmt_name[] = {"ST", "MSA", "DIM"};
+			static const char *fmt_name[] = {"ST", "MSA", "DIM", "STX"};
 			printf("%s: %s image, %d sides, %d tracks, %d sectors per track\n",
 				image, fmt_name[f.format], f.sides, f.tracks, f.spt);
 			int files = 0;
 			long long bytes = 0;
 			list_tree(tmp, "", &files, &bytes);
 			printf("%d files, %lld bytes\n", files, bytes);
+			if (f.read_only)
+				puts("copy-protected: the files can be read but not changed");
 		}
 		remove_tree(tmp);
 	} else if (strcmp(cmd, "extract") == 0 && argc >= 4) {

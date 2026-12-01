@@ -51,7 +51,7 @@ that draws its own screen, gets the ST's screen in a window, in low,
 medium or high resolution, with its keys and mouse. Programs that stop
 responding get an alert to quit them, and each program runs once.
 Double-click one on the desk, or run `gemrun PROGRAM.PRG`. Floppy disk images
-(`.ST`, `.MSA`, `.DIM`) open like disks, and programs on them see drive A:. Details:
+(`.ST`, `.MSA`, `.DIM`, `.STX`) open like disks, and programs on them see drive A:. Details:
 [docs/TOS-PROGRAMS.md](docs/TOS-PROGRAMS.md).
 
 ### Control Panel
@@ -159,7 +159,7 @@ Other files read at start-up:
 | `src/fs.c` | Files, trash, mounts, `.desktop` parsing (unit tested) |
 | `src/config.c` | Settings file |
 | `src/tos/` | gemrun: TOS (GEMDOS, BIOS, XBIOS) for Atari programs |
-| `src/floppy.c` | Atari floppy images (.ST, .MSA, .DIM) and their FAT12 files |
+| `src/floppy.c` | Atari floppy images (.ST, .MSA, .DIM, .STX) and their FAT12 files |
 | `src/disks.c` | Opening floppy images on the desk |
 | `src/gemdisk.c` | gemdisk: list, extract, store or make floppy images |
 | `src/tos/gem/` | gemrun's GEM: AES, VDI and its Wayland windows; `screen.c` is the ST screen window |

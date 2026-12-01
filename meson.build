@@ -16,7 +16,7 @@ add_project_arguments([
 
 cc = meson.get_compiler('c')
 
-# Atari floppy images (.ST, .MSA, .DIM), shared by gemrun, the desktop and
+# Atari floppy images (.ST, .MSA, .DIM, .STX), shared by gemrun, the desktop and
 # gemdisk.
 floppy_lib = static_library('gemfloppy', 'src/floppy.c')
 floppy_inc = include_directories('src')
