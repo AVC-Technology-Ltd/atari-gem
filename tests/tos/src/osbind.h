@@ -82,6 +82,7 @@
 #define Supexec(f)          TRAP_WL(14, 38, f)
 #define Giaccess(d, r)      TRAP_WWW(14, 28, d, r)
 #define Dosound(p)          TRAP_WL(14, 32, p)
+#define Logbase()           TRAP_W(14, 3)
 #define Vsync()             TRAP_W(14, 37)
 
 #endif

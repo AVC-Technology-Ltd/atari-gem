@@ -89,6 +89,14 @@ static void font_init(void)
 			font8[c][y] = font16[c][2 * y] | font16[c][2 * y + 1];
 }
 
+/* The system font for Line-A, 8x16 and 8x8. */
+void screen_font_bitmaps(uint8_t f16[256][16], uint8_t f8[256][8])
+{
+	font_init();
+	memcpy(f16, font16, sizeof(font16));
+	memcpy(f8, font8, sizeof(font8));
+}
+
 /* ---- the window ---- */
 
 static bool any_window_shown(void)
