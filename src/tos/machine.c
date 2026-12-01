@@ -48,6 +48,41 @@ uint64_t machine_now_us(void)
 	return (uint64_t)ts.tv_sec * 1000000 + (uint64_t)ts.tv_nsec / 1000;
 }
 
+/* The 68000's clock: cycles it has run, and time a TOS call waited. */
+static uint64_t cycles_total;
+static bool executing;
+
+static void fold_cycles(void)
+{
+	int r = m68k_cycles_run();
+	cycles_total += (uint64_t)(r > 0 ? r : 0);
+	m68k_modify_timeslice(-r);
+}
+
+uint64_t machine_cycles(void)
+{
+	return cycles_total + (executing ? (uint64_t)m68k_cycles_run() : 0);
+}
+
+void machine_add_cycles(uint64_t n)
+{
+	cycles_total += n;
+}
+
+/* Run the 68000 for about n cycles (or up to the next line Timer B counts),
+ * keeping its clock. It may be called from inside a TOS call. */
+static void execute(int n)
+{
+	bool outer = executing;
+	if (outer)
+		fold_cycles();
+	executing = true;
+	m68k_execute(video_slice(n));
+	fold_cycles();
+	executing = outer;
+	video_advance();
+}
+
 uint32_t machine_hz200(void)
 {
 	return (uint32_t)((now_ms() - M.start_ms) / 5);
@@ -129,7 +164,6 @@ static uint8_t io_r8(uint32_t a)
 	M.last_io = a;
 	uint64_t now = now_ms();
 	last_io_ms = now;
-	uint64_t us = (now - M.start_ms) * 1000;
 	switch (a) {
 	case 0xFFFC00:
 		/* keyboard ACIA: ready to send; a byte waiting sets RDRF and IRQ */
@@ -139,15 +173,6 @@ static uint8_t io_r8(uint32_t a)
 	case 0xFFFC04:
 		return 0x02;   /* MIDI ACIA: ready to send, no data */
 
-	case 0xFF8201: return (uint8_t)(M.phys >> 16);
-	case 0xFF8203: return (uint8_t)(M.phys >> 8);
-	case 0xFF8205: case 0xFF8207: case 0xFF8209: {
-		/* video address counter, sweeping the screen 71 times a second */
-		uint32_t off = (uint32_t)(us % 14085) * 32000 / 14085;
-		uint32_t v = M.phys + off;
-		return (uint8_t)(a == 0xFF8205 ? v >> 16 : a == 0xFF8207 ? v >> 8 : v);
-	}
-	case 0xFF8260: return (uint8_t)M.rez;
 	case 0xFF8800: case 0xFF8804: case 0xFF8808: case 0xFF880C:
 		return (uint8_t)psg_read();
 	default:
@@ -155,10 +180,8 @@ static uint8_t io_r8(uint32_t a)
 			return mfp_read(a, M.colour, psg_dma_active());
 		if (a >= 0xFF8900 && a < 0xFF8940)
 			return dma_snd_read(a);
-		if (a >= 0xFF8240 && a < 0xFF8260) {
-			uint16_t c = M.palette[(a - 0xFF8240) / 2];
-			return (uint8_t)(a & 1 ? c : c >> 8);
-		}
+		if (a >= 0xFF8200 && a < 0xFF8300)
+			return video_read(a);
 		return 0;
 	}
 }
@@ -193,7 +216,7 @@ void mem_w8(uint32_t a, uint8_t v)
 	a &= 0xFFFFFF;
 	if (a < M.ram_size) {
 		M.ram[a] = v;
-		if (a - M.phys < 32000)
+		if (a - M.phys < 0x10000)   /* room for STE line offsets */
 			M.screen_dirty = true;
 		return;
 	}
@@ -209,31 +232,12 @@ void mem_w8(uint32_t a, uint8_t v)
 			psg_write(v);
 		return;
 	}
-	if (a >= 0xFF8240 && a < 0xFF8260) {
-		/* palette registers */
-		uint16_t *c = &M.palette[(a - 0xFF8240) / 2];
-		*c = a & 1 ? (uint16_t)((*c & 0xFF00) | v) : (uint16_t)((*c & 0xFF) | v << 8);
-		M.screen_dirty = true;
-		return;
-	}
 	if (a >= 0xFFFA00 && a < 0xFFFA30) {
 		mfp_write(a, v);
 		return;
 	}
-	if (a == 0xFF8260) {
-		if ((v & 3) != 3 && (v & 3) != M.rez) {
-			M.rez = v & 3;
-			linea_screen();
-			M.rez_changed = true;
-			M.screen_dirty = true;
-		}
-		return;
-	}
-	if (a == 0xFF8201 || a == 0xFF8203) {
-		/* video base: where the screen is shown from */
-		int sh = a == 0xFF8201 ? 16 : 8;
-		M.phys = (M.phys & ~(0xFFu << sh)) | (uint32_t)v << sh;
-		M.screen_dirty = true;
+	if (a >= 0xFF8200 && a < 0xFF8300) {
+		video_write(a, v);           /* the shifter */
 		return;
 	}
 	/* Hardware ignores most writes, and ROM all of them. That includes
@@ -577,6 +581,7 @@ bool machine_init(uint32_t ram_size, int cpu, int rez)
 		0x333, 0x733, 0x373, 0x773, 0x337, 0x737, 0x377, 0x000,
 	};
 	memcpy(M.palette, tos_palette, sizeof(tos_palette));
+	video_reset();
 	M.memtop = M.screen;
 	M.start_ms = now_ms();
 	cpu_type = cpu == 30 ? M68K_CPU_TYPE_68030 :
@@ -594,6 +599,8 @@ bool machine_init(uint32_t ram_size, int cpu, int rez)
 
 void machine_free(void)
 {
+	if (!psg_stop())
+		return;            /* the sound thread may still read it */
 	free(M.ram);
 	M.ram = NULL;
 }
@@ -864,7 +871,7 @@ static bool nested_run(uint32_t func, const char *what)
 	M.sub_done = false;
 	uint64_t start = now_ms();
 	while (!M.sub_done && M.running && now_ms() - start < 3000)
-		m68k_execute(20000);
+		execute(20000);
 	nested_depth--;
 	if (!M.sub_done && M.running) {
 		tos_log("%s at $%06X did not return; gave up on it", what, func);
@@ -1076,6 +1083,26 @@ static uint32_t mfp_handler(int ch)
 	return v;
 }
 
+/* Inside a TOS call that waits: run the MFP's handlers here, in priority
+ * order, unless Timer C is due first (it is channel 5). */
+static void nested_mfp(uint64_t us)
+{
+	for (int i = 0; i < 16; i++) {
+		int ch = mfp_next();
+		if (ch < 0 || (pend_timer && ch < 5) ||
+				(int)((m68k_get_reg(NULL, M68K_REG_SR) >> 8) & 7) >= 6)
+			break;
+		uint32_t h = mfp_handler(ch);
+		if (!h)
+			continue;
+		mfp_ack(ch, true);
+		event_us = mfp_due_us(ch);
+		nested_interrupt(h, 6, (int)(mfp_vector(ch) / 4));
+		event_us = 0;
+		mfp_update(us);           /* the next one, if it is due too */
+	}
+}
+
 void machine_tick(void)
 {
 	update_clocks();
@@ -1087,8 +1114,11 @@ void machine_tick(void)
 	if (now >= next_tick) {
 		next_tick = now - next_tick > 100 ? now + 20 : next_tick + 20;
 		if (wants_ticks())
-			pend_timer = pend_vbl = true;
+			pend_timer = true;
 	}
+	/* the VBL comes at the shifter's rate: 50 or 60 Hz, or 71 in mono */
+	if (video_vbl_due(us) && wants_ticks())
+		pend_vbl = true;
 	if (!M.running)
 		return;
 	uint32_t timer = mem_r32(0x114), vbl = mem_r32(0x70);
@@ -1097,22 +1127,11 @@ void machine_tick(void)
 	if (!live_vector(vbl))
 		pend_vbl = false;
 	if (M.in_os) {
-		/* Inside a TOS call that waits: run the handlers here, the MFP's
-		 * in priority order (Timer C is channel 5), then the VBL. */
-		for (int i = 0; i < 16; i++) {
-			int ch = mfp_next();
-			if (ch < 0 || (pend_timer && ch < 5) ||
-					(int)((m68k_get_reg(NULL, M68K_REG_SR) >> 8) & 7) >= 6)
-				break;
-			uint32_t h = mfp_handler(ch);
-			if (!h)
-				continue;
-			mfp_ack(ch, true);
-			event_us = mfp_due_us(ch);
-			nested_interrupt(h, 6, (int)(mfp_vector(ch) / 4));
-			event_us = 0;
-			mfp_update(us);           /* the next one, if it is due too */
-		}
+		/* The beam moves on while the call waits, a line at a time while
+		 * Timer B counts them. Then Timer C, then the VBL. */
+		nested_mfp(us);
+		for (int i = 0; i < 512 && video_wait_step(us); i++)
+			nested_mfp(us);
 		if (pend_timer) {
 			pend_timer = false;
 			nested_interrupt(timer, 6, 69);
@@ -1138,6 +1157,15 @@ void machine_tick(void)
 	} else if (pend_vbl && interrupt(vbl, 4, 28)) {
 		pend_vbl = false;
 	}
+}
+
+/* Wait for the next VBL (Vsync). */
+void machine_wait_vbl(void)
+{
+	uint32_t f = video_frames();
+	uint64_t end = machine_now_us() + 50000;
+	while (video_frames() == f && M.running && machine_now_us() < end)
+		machine_sleep_us(1000);
 }
 
 void machine_sleep_us(uint64_t us)
@@ -1326,9 +1354,10 @@ int machine_run_program(uint32_t bp)
 	while (M.running) {
 		update_clocks();
 		/* A fast MFP timer needs the 68000 to stop for it often. */
-		m68k_execute(mfp_fast() ? 1000 : 20000);
+		execute(mfp_fast() ? 1000 : 20000);
 		machine_idle();
 	}
 	con_flush();
+	video_dump();
 	return M.exit_code;
 }

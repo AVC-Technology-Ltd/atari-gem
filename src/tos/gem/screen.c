@@ -164,20 +164,6 @@ static bool screen_open(void)
 	return false;
 }
 
-/* One gun of an ST colour: 3 bits, with the STE's extra low bit on top.
- * Without that bit it is a plain ST colour, so 7 is full brightness. */
-static uint32_t gun(uint16_t nibble)
-{
-	uint32_t v = nibble & 7, ste = (nibble >> 3) & 1;
-	return ste ? (v * 2 + 1) * 255 / 15 : v * 255 / 7;
-}
-
-/* ST colour $0RGB to ARGB */
-static uint32_t st_rgb(uint16_t c)
-{
-	return 0xFF000000u | gun(c >> 8) << 16 | gun(c >> 4) << 8 | gun(c);
-}
-
 static void screen_render(void)
 {
 	if (!scr_win || (!M.screen_dirty && !cursor_moved))
@@ -191,46 +177,7 @@ static void screen_render(void)
 	cairo_surface_flush(s);
 	uint32_t *px = (uint32_t *)cairo_image_surface_get_data(s);
 	int stride = cairo_image_surface_get_stride(s) / 4;
-	uint32_t pal[16];
-	for (int i = 0; i < 16; i++)
-		pal[i] = st_rgb(M.palette[i]);
-	if (M.rez == 2) {
-		/* mono: colour 0's low bit says which way round black and white are */
-		uint32_t ink = 0xFF000000u, paper = 0xFFFFFFFFu;
-		if (!(M.palette[0] & 1)) {
-			ink = 0xFFFFFFFFu;
-			paper = 0xFF000000u;
-		}
-		for (int y = 0; y < SCR_H; y++) {
-			uint32_t *row = px + y * stride;
-			const uint8_t *src = fb + y * 80;
-			for (int xb = 0; xb < 80; xb++)
-				for (int i = 0; i < 8; i++)
-					row[xb * 8 + i] = (src[xb] & (0x80 >> i)) ? ink : paper;
-		}
-	} else {
-		/* interleaved planes: 16 pixels are 4 (low) or 2 (medium) words */
-		int np = planes(), groups = M.rez == 0 ? 20 : 40, xs = M.rez == 0 ? 2 : 1;
-		for (int y = 0; y < 200; y++) {
-			uint32_t *r0 = px + 2 * y * stride, *r1 = r0 + stride;
-			const uint8_t *src = fb + y * 160;
-			for (int g = 0; g < groups; g++) {
-				uint16_t w[4] = {0};
-				for (int p = 0; p < np; p++)
-					w[p] = (uint16_t)(src[g * np * 2 + p * 2] << 8 |
-						src[g * np * 2 + p * 2 + 1]);
-				for (int i = 0; i < 16; i++) {
-					int idx = 0;
-					for (int p = 0; p < np; p++)
-						idx |= ((w[p] >> (15 - i)) & 1) << p;
-					uint32_t c = pal[idx];
-					int x = (g * 16 + i) * xs;
-					for (int k = 0; k < xs; k++)
-						r0[x + k] = r1[x + k] = c;
-				}
-			}
-		}
-	}
+	video_render(px, stride);
 	/* the text cursor, once the console is in use and while it is on */
 	if (console_used && cursor_on && esc == 0 &&
 			fb == mem_ptr(mem_r32(0x44E), SCR_BYTES)) {

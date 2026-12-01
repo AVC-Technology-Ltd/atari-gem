@@ -527,6 +527,153 @@ static int child(void)
 	return 42;
 }
 
+/* ---- video ---- */
+
+/* "raster": a new colour 0 on every line, from Timer B counting display
+ * lines, restarted by the VBL. */
+unsigned short coltab[200];
+unsigned short *rptr;
+long old_120;
+extern void tb_isr(void), raster_vbl(void);
+__asm__(
+	"	.text\n"
+	"	.globl tb_isr\n"
+	"tb_isr:\n"
+	"	move.l %a0,-(%sp)\n"
+	"	move.l rptr,%a0\n"
+	"	move.w (%a0)+,0xffff8240.l\n"
+	"	move.l %a0,rptr\n"
+	"	move.l (%sp)+,%a0\n"
+	"	bclr #0,0xfffffa0f.l\n"
+	"	rte\n"
+	"	.globl raster_vbl\n"
+	"raster_vbl:\n"
+	"	move.w coltab,0xffff8240.l\n"
+	"	move.l #coltab+2,rptr\n"
+	"	clr.b 0xfffffa1b.l\n"
+	"	move.b #1,0xfffffa21.l\n"
+	"	move.b #8,0xfffffa1b.l\n"
+	"	addq.l #1,vbl70_count\n"
+	"	move.l old70,-(%sp)\n"
+	"	rts\n");
+
+static long raster_on(void)
+{
+	volatile unsigned char *mfp = (volatile unsigned char *)0xFFFA00;
+	for (short i = 0; i < 200; i++)
+		coltab[i] = (unsigned short)((i & 7) << 8 | ((i >> 3) & 7) << 4 | ((i >> 6) & 7));
+	long *scr = *(long **)0x44E;
+	for (short i = 0; i < 8000; i++)
+		scr[i] = 0;
+	old_120 = *(long *)0x120;
+	*(long *)0x120 = (long)tb_isr;
+	old70 = *(long *)0x70;
+	*(long *)0x70 = (long)raster_vbl;
+	mfp[0x07] |= 0x01;              /* IERA: Timer B */
+	mfp[0x13] |= 0x01;              /* IMRA */
+	return 0;
+}
+
+/* Supervisor mode: VBLs in one second by the 200 Hz clock, and the video
+ * address counter's lowest and highest offsets from the screen meanwhile. */
+long counter_min, counter_max;
+static long vbl_rate(void)
+{
+	volatile unsigned long *hz = (volatile unsigned long *)0x4BA;
+	volatile unsigned char *v = (volatile unsigned char *)0xFF8200;
+	unsigned long base = (unsigned long)v[1] << 16 | (unsigned long)v[3] << 8 | v[0xD];
+	counter_min = 0x7FFFFFFF;
+	counter_max = -1;
+	unsigned long t = *hz;
+	while (*hz == t)
+		;
+	long n0 = vbl70_count;
+	t = *hz + 200;
+	while (*hz < t) {
+		long c = (long)((unsigned long)v[5] << 16 | (unsigned long)v[7] << 8 | v[9]) - (long)base;
+		if (c < counter_min) counter_min = c;
+		if (c > counter_max) counter_max = c;
+	}
+	return vbl70_count - n0;
+}
+
+static void say_rate(long n)
+{
+	puts_("VBL ");
+	puts_(n >= 45 && n <= 55 ? "50" : n >= 56 && n <= 65 ? "60" :
+		n >= 66 && n <= 76 ? "71" : "?");
+	puts_(" Hz (");
+	put_dec(n);
+	puts_(" a second)\r\n");
+}
+
+static long sync60(void)
+{
+	*(volatile unsigned char *)0xFF820A = 0;
+	return 0;
+}
+
+/* "vbl" / "vbl60": how often the VBL comes. */
+static int vbl_test(int hz60)
+{
+	if (hz60)
+		Supexec(sync60);
+	Supexec(hooks_on);
+	say_rate(Supexec(vbl_rate));
+	Supexec(hooks_off);
+	return 0;
+}
+
+static int raster_test(void)
+{
+	Supexec(raster_on);
+	long n = Supexec(vbl_rate);
+	say_rate(n);
+	puts_(counter_min >= 0 && counter_max <= 32000 && counter_max >= 30000 ?
+		"the video counter runs over the screen\r\n" : "the video counter is wrong\r\n");
+	for (int i = 0; i < 5; i++)
+		Vsync();
+	/* left running: the screen is saved when the program ends */
+	return 0;
+}
+
+/* "scroll": the STE's video base low byte, line offset and pixel scroll.
+ * Each line has one pixel at x 20; scrolled by 4 it shows at x 16. */
+long scroll_regs;
+static long scroll_on(void)
+{
+	volatile unsigned char *v = (volatile unsigned char *)0xFF8200;
+	unsigned char *mem = (unsigned char *)scroll_regs;
+	unsigned long base = (((unsigned long)mem + 255) & ~255UL) + 8;
+	unsigned short *line = (unsigned short *)base;
+	for (short y = 0; y < 200; y++) {
+		for (short i = 0; i < 88; i++)
+			line[i] = 0;
+		line[4] = 0x0800;           /* plane 0 of pixels 16-31: pixel 20 */
+		line += 88;                 /* 160 + 8 fetched for the scroll + 8 */
+	}
+	v[0x40] = 0; v[0x41] = 0;       /* colour 0 black */
+	v[0x42] = 0x07; v[0x43] = 0x77; /* colour 1 white */
+	v[1] = (unsigned char)(base >> 16);
+	v[3] = (unsigned char)(base >> 8);
+	v[0xD] = (unsigned char)base;
+	v[0xF] = 4;                     /* line offset: 4 words */
+	v[0x65] = 4;                    /* pixel scroll */
+	return (long)v[0xD] << 16 | (long)v[0xF] << 8 | v[0x65];
+}
+
+static int scroll_test(void)
+{
+	scroll_regs = Malloc(40000);
+	long r = Supexec(scroll_on);
+	puts_("STE video registers read back $");
+	put_hex((unsigned long)r, 6);
+	puts_("\r\n");
+	for (int i = 0; i < 3; i++)
+		Vsync();
+	return 0;
+}
+
 int main(void)
 {
 	char *cmd = _basepage + 0x80;
@@ -549,6 +696,14 @@ int main(void)
 		puts_("still running after 9 seconds\r\n");
 		return 0;
 	}
+	if (cmd[0] >= 6 && streq(cmd + 1, "raster"))
+		return raster_test();
+	if (cmd[0] >= 6 && streq(cmd + 1, "scroll"))
+		return scroll_test();
+	if (cmd[0] >= 3 && streq(cmd + 1, "vbl"))
+		return vbl_test(0);
+	if (cmd[0] >= 5 && streq(cmd + 1, "vbl60"))
+		return vbl_test(1);
 	if (cmd[0] >= 3 && streq(cmd + 1, "rez"))
 		return rez_report();
 	if (cmd[0] >= 5 && streq(cmd + 1, "timer"))

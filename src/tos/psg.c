@@ -22,6 +22,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 #ifdef HAVE_PULSE
 #include <pulse/error.h>
@@ -446,6 +447,8 @@ static void generate(int16_t *out, int n, double t0)
 /* Without a sound server the sound still runs, silently and in time.
  * GEMRUN_SOUND_FILE=path also writes the samples there (raw, signed 16
  * bit, stereo, 44100 Hz), for checking what a program played. */
+static volatile bool stop_req, stopped;
+
 static void *player(void *arg)
 {
 	(void)arg;
@@ -477,7 +480,7 @@ static void *player(void *arg)
 	struct timespec next;
 	clock_gettime(CLOCK_MONOTONIC, &next);
 	double play = (double)now_us() - LATENCY_US;
-	for (;;) {
+	while (!stop_req) {
 		/* Keep LATENCY_US behind the 68000: the sound card's clock and
 		 * the host's drift apart, a little. */
 		double target = (double)now_us() - LATENCY_US;
@@ -506,7 +509,26 @@ static void *player(void *arg)
 		}
 		clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next, NULL);
 	}
+	if (rec)
+		fclose(rec);
+#ifdef HAVE_PULSE
+	if (pa)
+		pa_simple_free(pa);
+#endif
+	stopped = true;
 	return NULL;
+}
+
+/* Stop the sound thread before the 68000's memory goes; false if it
+ * did not stop in time. */
+bool psg_stop(void)
+{
+	if (!started)
+		return true;
+	stop_req = true;
+	for (int i = 0; i < 100 && !stopped; i++)
+		usleep(2000);
+	return stopped;
 }
 
 /* The first sound starts the thread; a program that makes none opens no

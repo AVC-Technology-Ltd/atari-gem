@@ -36,6 +36,7 @@ gemrun_src = [
 	'src/tos/aes.c',
 	'src/tos/psg.c',
 	'src/tos/mfp.c',
+	'src/tos/video.c',
 ]
 gemrun_deps = [dependency('threads'), cc.find_library('m', required: false)]
 gemrun_args = [musashi_args]
@@ -103,7 +104,7 @@ executable('gemrun', gemrun_src,
 )
 gemrun_tests = find_program('tests/tos/run-tests.sh')
 test('gemrun', gemrun_tests, args: [meson.current_build_dir() / 'gemrun'],
-	workdir: meson.current_source_dir() / 'tests/tos')
+	workdir: meson.current_source_dir() / 'tests/tos', timeout: 120)
 
 if not get_option('desktop')
 	subdir_done()

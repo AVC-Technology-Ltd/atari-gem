@@ -72,6 +72,22 @@ out=$("$GEMRUN" "$WORK/TOSTEST.TOS" busy </dev/null 2>&1); code=$?
 case $out in *stuck*) code="$code, but called stuck" ;; esac
 expect "a program polling the hardware is not taken as stuck" 0 "$code" "$out" "still running after 9 seconds"
 
+# Video: the VBL at the shifter's rate, and the screen as saved at the end.
+out=$("$GEMRUN" "$WORK/TOSTEST.TOS" vbl </dev/null 2>&1); code=$?
+expect "the VBL comes 71 times a second in mono" 0 $code "$out" "VBL 71 Hz"
+out=$("$GEMRUN" -R low "$WORK/TOSTEST.TOS" vbl </dev/null 2>&1); code=$?
+expect "and 50 in colour" 0 $code "$out" "VBL 50 Hz"
+out=$("$GEMRUN" -R low "$WORK/TOSTEST.TOS" vbl60 </dev/null 2>&1); code=$?
+expect "and 60 with the sync register at 60 Hz" 0 $code "$out" "VBL 60 Hz"
+if command -v python3 >/dev/null; then
+	out=$(GEMRUN_SCREEN_FILE="$WORK/raster.ppm" "$GEMRUN" -R low "$WORK/TOSTEST.TOS" raster </dev/null 2>&1; \
+		python3 -I "$HERE/screencheck.py" raster "$WORK/raster.ppm" 2>&1); code=$?
+	expect "Timer B raster colours: a new colour on every line" 0 $code "$out" "the video counter runs over the screen"
+	out=$(GEMRUN_SCREEN_FILE="$WORK/scroll.ppm" "$GEMRUN" -R low "$WORK/TOSTEST.TOS" scroll </dev/null 2>&1; \
+		python3 -I "$HERE/screencheck.py" scroll "$WORK/scroll.ppm" 2>&1); code=$?
+	expect "STE video base low byte, line offset and pixel scroll" 0 $code "$out" "registers read back \$080404"
+fi
+
 out=$("$GEMRUN" "$WORK/TOSTEST.TOS" rez </dev/null 2>&1); code=$?
 expect "a mono monitor by default" 0 $code "$out" "Getrez 2, sshiftmd 2, mono monitor, 640x400 in 1 planes"
 out=$("$GEMRUN" -R low "$WORK/TOSTEST.TOS" rez </dev/null 2>&1); code=$?

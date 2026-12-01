@@ -123,6 +123,9 @@ void machine_yield(void);
 uint32_t machine_hz200(void);
 uint64_t machine_now_ms(void);
 uint64_t machine_now_us(void);
+uint64_t machine_cycles(void);         /* the 68000's clock, in cycles */
+void machine_add_cycles(uint64_t n);
+void machine_wait_vbl(void);
 uint64_t machine_event_us(void);   /* the time a sound write is made at */
 
 /* Arguments of the TOS call being handled: the word/long at byte offset
