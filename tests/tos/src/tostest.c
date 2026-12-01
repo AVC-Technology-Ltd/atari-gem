@@ -132,7 +132,7 @@ __asm__(
 	"	rts\n");
 
 /* Supervisor mode: the STE's DMA sound registers. */
-long dma_from, dma_to;
+long dma_from, dma_to, dma_modebits = 0x80;
 static long dma_play(void)
 {
 	volatile unsigned char *r = (volatile unsigned char *)0xFF8900;
@@ -142,9 +142,22 @@ static long dma_play(void)
 	r[0x0F] = (unsigned char)(dma_to >> 16);
 	r[0x11] = (unsigned char)(dma_to >> 8);
 	r[0x13] = (unsigned char)dma_to;
-	r[0x21] = 0x80;                 /* mono, 6258 Hz */
+	r[0x21] = (unsigned char)dma_modebits;   /* mono, 6258 Hz, unless stereo */
 	r[0x01] = 1;                    /* play once */
 	return r[0x01];
+}
+
+static long dma_loop(void)
+{
+	dma_play();
+	*(volatile unsigned char *)0xFF8901 = 3;     /* play, and loop */
+	return 0;
+}
+
+static long dma_stop(void)
+{
+	*(volatile unsigned char *)0xFF8901 = 0;
+	return 0;
 }
 
 /* Bit 0: still playing; bit 16: the address counter has moved on. */
@@ -349,6 +362,118 @@ static int iorec_wait(void)
 	return 0;
 }
 
+/* Sound the ST's way: an MFP Timer A interrupt flips channel A's volume
+ * between 0 and 15, as sample players do, 2000 times a second, which
+ * makes a 1000 Hz square wave. */
+volatile long ta_count;
+volatile unsigned char digi_vol;
+extern void digi_isr(void), count_isr(void);
+__asm__(
+	"	.text\n"
+	"	.globl digi_isr\n"
+	"digi_isr:\n"
+	"	eori.b #15,digi_vol\n"
+	"	move.b #8,0x8800.w\n"
+	"	move.b digi_vol,0x8802.w\n"
+	"	addq.l #1,ta_count\n"
+	"	bclr #5,0xfa0f.w\n"
+	"	rte\n"
+	"	.globl count_isr\n"
+	"count_isr:\n"
+	"	addq.l #1,ta_count\n"
+	"	bclr #5,0xfa0f.w\n"
+	"	rte\n");
+
+long old_134;
+long timer_isr;
+static long timer_a_on(void)
+{
+	volatile unsigned char *mfp = (volatile unsigned char *)0xFFFA00;
+	old_134 = *(long *)0x134;
+	*(long *)0x134 = timer_isr;
+	mfp[0x19] = 0;                  /* TACR: stop */
+	mfp[0x1F] = 123;                /* TADR */
+	mfp[0x07] |= 0x20;              /* IERA: Timer A */
+	mfp[0x13] |= 0x20;              /* IMRA */
+	mfp[0x19] = 2;                  /* /10: 2457600 / 10 / 123 = 1998 Hz */
+	return 0;
+}
+
+/* Timer A counting DMA sound frames (its event input) instead. */
+static long timer_a_events(void)
+{
+	volatile unsigned char *mfp = (volatile unsigned char *)0xFFFA00;
+	old_134 = *(long *)0x134;
+	*(long *)0x134 = (long)count_isr;
+	mfp[0x19] = 0;
+	mfp[0x1F] = 1;                  /* every frame */
+	mfp[0x07] |= 0x20;
+	mfp[0x13] |= 0x20;
+	mfp[0x19] = 8;                  /* event count mode */
+	return 0;
+}
+
+static long timer_a_off(void)
+{
+	volatile unsigned char *mfp = (volatile unsigned char *)0xFFFA00;
+	mfp[0x19] = 0;
+	mfp[0x07] &= ~0x20;
+	*(long *)0x134 = old_134;
+	return 0;
+}
+
+static long timer_a_data(void)
+{
+	return *(volatile unsigned char *)0xFFFA1F;
+}
+
+/* The STE's LMC1992, through the Microwire: send one command. */
+long mw_cmd;
+static long microwire(void)
+{
+	volatile unsigned short *mw = (volatile unsigned short *)0xFF8922;
+	mw[1] = 0x07FF;                 /* mask: 11 bits */
+	mw[0] = (unsigned short)mw_cmd;
+	while (mw[1] != 0x07FF)
+		;
+	return 0;
+}
+
+/* "digi": a second of the 1000 Hz square, through the YM. "quiet": the
+ * same with the LMC1992's master volume at its lowest. "stereo": STE DMA
+ * sound, +60 on the left and -60 on the right. */
+static int sound_test(const char *what)
+{
+	Giaccess(0x3F, 7 | 0x80);       /* mixer: tone and noise off */
+	if (streq(what, "quiet")) {
+		mw_cmd = 0x4C0;             /* 10 011 000000: master volume 0 */
+		Supexec(microwire);
+	}
+	if (streq(what, "stereo")) {
+		static char frame[2000];
+		for (int i = 0; i < 2000; i += 2) {
+			frame[i] = 60;
+			frame[i + 1] = -60;
+		}
+		dma_from = (long)frame;
+		dma_to = (long)frame + 2000;
+		dma_modebits = 0x00;        /* stereo, 6258 Hz: 0.16 s */
+		Supexec(dma_loop);
+		for (int i = 0; i < 50; i++)
+			Vsync();
+		return 0;
+	}
+	timer_isr = (long)digi_isr;
+	Supexec(timer_a_on);
+	for (int i = 0; i < 50; i++)
+		Vsync();
+	Supexec(timer_a_off);
+	puts_("Timer A interrupts: ");
+	put_dec(ta_count);
+	puts_("\r\n");
+	return 0;
+}
+
 static int child(void)
 {
 	Supexec(hooks_on);      /* and ends without taking them off */
@@ -363,6 +488,10 @@ int main(void)
 		return child();
 	if (cmd[0] >= 4 && streq(cmd + 1, "ikbd"))
 		return ikbd_test();
+	if (cmd[0] >= 4 && (streq(cmd + 1, "digi") || streq(cmd + 1, "quiet")))
+		return sound_test(cmd + 1);
+	if (cmd[0] >= 6 && streq(cmd + 1, "stereo"))
+		return sound_test(cmd + 1);
 	if (cmd[0] >= 5 && streq(cmd + 1, "iorec"))
 		return iorec_wait();
 	if (cmd[0] >= 4 && streq(cmd + 1, "busy")) {
@@ -492,6 +621,29 @@ int main(void)
 	for (int i = 0; i < 100 && (Supexec(dma_status) & 1); i++)
 		Vsync();
 	check((Supexec(dma_status) & 1) == 0, "and stops at its end");
+
+	/* MFP Timer A, about 2000 times a second, for a quarter second. */
+	timer_isr = (long)count_isr;
+	ta_count = 0;
+	Supexec(timer_a_on);
+	long d1 = Supexec(timer_a_data);
+	for (int i = 0; i < 12; i++)
+		Vsync();
+	Supexec(timer_a_off);
+	check(ta_count > 300 && ta_count < 700, "MFP Timer A interrupts at its rate");
+	check(d1 >= 1 && d1 <= 123, "and its data register counts down");
+
+	/* Timer A counting DMA frames: a fifth of a second each, looped. */
+	ta_count = 0;
+	Supexec(timer_a_events);
+	dma_from = (long)frame;
+	dma_to = (long)frame + 1250;
+	Supexec(dma_loop);
+	for (int i = 0; i < 40 && ta_count < 2; i++)
+		Vsync();
+	Supexec(dma_stop);
+	Supexec(timer_a_off);
+	check(ta_count >= 2, "Timer A counts STE DMA sound frames");
 
 	/* Interrupt routines, 50 times a second. */
 	check(Supexec(hooks_on) == 8, "the VBL queue has 8 slots");

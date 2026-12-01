@@ -127,6 +127,22 @@ uint32_t psg_dosound(uint32_t addr);
 int psg_giaccess(int data, int reg);
 void dma_snd_write(uint32_t addr, uint8_t value);   /* STE DMA sound */
 uint8_t dma_snd_read(uint32_t addr);
+void psg_tick(uint64_t now_us);          /* Dosound steps, DMA frame ends */
+bool psg_dma_active(void);
+
+/* mfp.c: the 68901's interrupts and timers A, B and D */
+void mfp_reset(void);
+void mfp_update(uint64_t now_us);
+uint8_t mfp_read(uint32_t addr, bool colour, bool dma_active);
+void mfp_write(uint32_t addr, uint8_t value);
+void mfp_set_acia(bool waiting);
+void mfp_dma_frame_end(void);
+int mfp_next(void);                      /* channel to take now, or -1 */
+uint32_t mfp_vector(int channel);
+uint64_t mfp_due_us(int channel);
+void mfp_ack(int channel, bool in_service);
+bool mfp_fast(void);
+bool mfp_active(void);
 
 /* main.c: floppy images behind drives, for direct sector access. Errors
  * are BIOS ones (EDRVNR, -8 sector not found, -13 write protected). */

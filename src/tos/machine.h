@@ -122,6 +122,8 @@ void machine_yield(void);
 /* 200 Hz tick count since start, like _hz_200. */
 uint32_t machine_hz200(void);
 uint64_t machine_now_ms(void);
+uint64_t machine_now_us(void);
+uint64_t machine_event_us(void);   /* the time a sound write is made at */
 
 /* Arguments of the TOS call being handled: the word/long at byte offset
  * `off` from the caller's stack pointer (offset 0 is the function number). */
@@ -157,6 +159,8 @@ bool machine_ikbd_wanted(void);
 /* How long a TOS wait of `timeout_ms` (-1: forever) may block before it
  * must call machine_tick. */
 int machine_wait_slice(int timeout_ms);
+/* Sleep inside a TOS call, running the program's interrupts meanwhile. */
+void machine_sleep_us(uint64_t us);
 
 void tos_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 
