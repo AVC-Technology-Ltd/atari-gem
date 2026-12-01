@@ -249,7 +249,7 @@ int32_t xbios_call(void)
 	case 37:                                   /* Vsync: wait a frame */
 		con_flush();
 		gem_idle();
-		usleep(14000);
+		machine_sleep_us(14000);
 		machine_yield();   /* the VBL interrupt comes next */
 		return 0;
 	case 38: {                                 /* Supexec */

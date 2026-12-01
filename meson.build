@@ -35,6 +35,7 @@ gemrun_src = [
 	'src/tos/bios.c',
 	'src/tos/aes.c',
 	'src/tos/psg.c',
+	'src/tos/mfp.c',
 ]
 gemrun_deps = [dependency('threads'), cc.find_library('m', required: false)]
 gemrun_args = [musashi_args]

@@ -7,6 +7,7 @@
 #include "tos.h"
 
 #include <stdarg.h>
+#include <unistd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <setjmp.h>
@@ -28,6 +29,23 @@ static uint64_t now_ms(void)
 uint64_t machine_now_ms(void)
 {
 	return now_ms();
+}
+
+/* The time a sound register write counts as made at: while a timer's
+ * interrupt runs, the time it was due, so samples played from it keep
+ * their spacing however late the host got to them. */
+static uint64_t event_us;
+
+uint64_t machine_event_us(void)
+{
+	return event_us ? event_us : machine_now_us();
+}
+
+uint64_t machine_now_us(void)
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (uint64_t)ts.tv_sec * 1000000 + (uint64_t)ts.tv_nsec / 1000;
 }
 
 uint32_t machine_hz200(void)
@@ -74,14 +92,6 @@ static int acia_head, acia_n;
 static uint8_t acia_last;
 static bool acia_polled;     /* the program has read $FFFC02 */
 
-/* The MFP's interrupt enable and mask registers, as last written. */
-static uint8_t mfp_reg[0x30];
-
-static bool mfp_acia_on(void)
-{
-	return (mfp_reg[0x09] & mfp_reg[0x15] & 0x40) != 0;   /* IERB, IMRB bit 6 */
-}
-
 bool machine_ikbd_wanted(void)
 {
 	return acia_polled || mem_r32(0x118) != ACIA_ROUTINE ||
@@ -94,6 +104,7 @@ void machine_ikbd_key(uint8_t scan, bool down)
 			acia_n == (int)sizeof(acia_q))
 		return;
 	acia_q[(acia_head + acia_n++) % (int)sizeof(acia_q)] = down ? scan : (uint8_t)(scan | 0x80);
+	mfp_set_acia(true);
 }
 
 static uint8_t acia_read(void)
@@ -103,6 +114,7 @@ static uint8_t acia_read(void)
 		acia_last = acia_q[acia_head];
 		acia_head = (acia_head + 1) % (int)sizeof(acia_q);
 		acia_n--;
+		mfp_set_acia(acia_n > 0);
 	}
 	return acia_last;
 }
@@ -125,13 +137,7 @@ static uint8_t io_r8(uint32_t a)
 		return acia_read();
 	case 0xFFFC04:
 		return 0x02;   /* MIDI ACIA: ready to send, no data */
-	case 0xFFFA03: case 0xFFFA05: case 0xFFFA07: case 0xFFFA09: case 0xFFFA0B:
-	case 0xFFFA0D: case 0xFFFA0F: case 0xFFFA11: case 0xFFFA13: case 0xFFFA15:
-	case 0xFFFA17:
-		return mfp_reg[a - 0xFFFA00];   /* MFP edge, enable, pending, ... */
-	case 0xFFFA01:
-		/* MFP GPIP: bit 7 clear for a mono monitor; disk done, no key */
-		return M.colour ? 0x90 : 0x10;
+
 	case 0xFF8201: return (uint8_t)(M.phys >> 16);
 	case 0xFF8203: return (uint8_t)(M.phys >> 8);
 	case 0xFF8205: case 0xFF8207: case 0xFF8209: {
@@ -143,9 +149,9 @@ static uint8_t io_r8(uint32_t a)
 	case 0xFF8260: return (uint8_t)M.rez;
 	case 0xFF8800: case 0xFF8804: case 0xFF8808: case 0xFF880C:
 		return (uint8_t)psg_read();
-	case 0xFFFA1F: case 0xFFFA21: case 0xFFFA23: case 0xFFFA25:
-		return (uint8_t)(255 - (us / 4) % 256);   /* MFP timer data */
 	default:
+		if (a >= 0xFFFA00 && a < 0xFFFA30)
+			return mfp_read(a, M.colour, psg_dma_active());
 		if (a >= 0xFF8900 && a < 0xFF8940)
 			return dma_snd_read(a);
 		if (a >= 0xFF8240 && a < 0xFF8260) {
@@ -209,8 +215,8 @@ void mem_w8(uint32_t a, uint8_t v)
 		M.screen_dirty = true;
 		return;
 	}
-	if (a >= 0xFFFA03 && a <= 0xFFFA17 && (a & 1)) {
-		mfp_reg[a - 0xFFFA00] = v;
+	if (a >= 0xFFFA00 && a < 0xFFFA30) {
+		mfp_write(a, v);
 		return;
 	}
 	if (a == 0xFF8260) {
@@ -508,11 +514,7 @@ static void build_low_memory(void)
 	for (int i = 0; i < 8; i++)
 		mem_w32(KBDVECS + 4u * (uint32_t)i, RTS_ADDR);
 	mem_w32(KBDVECS + 32, IKBDSYS_ROUTINE);
-	/* MFP: TOS leaves the timers and the ACIA's interrupt on. */
-	memset(mfp_reg, 0, sizeof(mfp_reg));
-	mfp_reg[0x07] = mfp_reg[0x13] = 0x1E;     /* IERA, IMRA */
-	mfp_reg[0x09] = mfp_reg[0x15] = 0x64;     /* IERB, IMRB */
-	mfp_reg[0x17] = 0x48;                     /* VR: vectors at $100, software EOI */
+	mfp_reset();
 	acia_n = acia_head = 0;
 	acia_polled = false;
 
@@ -1018,7 +1020,7 @@ static void update_clocks(void)
 static bool wants_ticks(void)
 {
 	if (mem_r32(0x400) != RTS_ADDR || mem_r32(0x70) != VBL_ROUTINE ||
-			mem_r32(0x114) != TIMERC_ROUTINE)
+			mem_r32(0x114) != TIMERC_ROUTINE || mfp_active())
 		return true;
 	int n = (int16_t)mem_r16(0x454);
 	uint32_t q = mem_r32(0x456);
@@ -1038,18 +1040,31 @@ static bool live_vector(uint32_t v)
 static uint64_t next_tick;
 static bool pend_timer, pend_vbl;
 
+/* An MFP channel's handler, or 0 if the program left it unset. */
+static uint32_t mfp_handler(int ch)
+{
+	uint32_t v = mem_r32(mfp_vector(ch));
+	if (!live_vector(v)) {
+		mfp_ack(ch, false);           /* nothing to run: drop it */
+		return 0;
+	}
+	return v;
+}
+
 void machine_tick(void)
 {
 	update_clocks();
-	uint64_t now = now_ms();
+	event_us = 0;
+	uint64_t us = machine_now_us();
+	psg_tick(us);
+	mfp_update(us);
+	uint64_t now = us / 1000;
 	if (now >= next_tick) {
 		next_tick = now - next_tick > 100 ? now + 20 : next_tick + 20;
 		if (wants_ticks())
 			pend_timer = pend_vbl = true;
 	}
-	uint32_t acia = mem_r32(0x118);
-	bool pend_acia = acia_n && mfp_acia_on() && live_vector(acia);
-	if (!M.running || (!pend_timer && !pend_vbl && !pend_acia))
+	if (!M.running)
 		return;
 	uint32_t timer = mem_r32(0x114), vbl = mem_r32(0x70);
 	if (!live_vector(timer))
@@ -1057,26 +1072,65 @@ void machine_tick(void)
 	if (!live_vector(vbl))
 		pend_vbl = false;
 	if (M.in_os) {
-		/* Inside a TOS call that waits: run the handlers here. */
+		/* Inside a TOS call that waits: run the handlers here, the MFP's
+		 * in priority order (Timer C is channel 5), then the VBL. */
+		for (int i = 0; i < 16; i++) {
+			int ch = mfp_next();
+			if (ch < 0 || (pend_timer && ch < 5) ||
+					(int)((m68k_get_reg(NULL, M68K_REG_SR) >> 8) & 7) >= 6)
+				break;
+			uint32_t h = mfp_handler(ch);
+			if (!h)
+				continue;
+			mfp_ack(ch, true);
+			event_us = mfp_due_us(ch);
+			nested_interrupt(h, 6, (int)(mfp_vector(ch) / 4));
+			event_us = 0;
+			mfp_update(us);           /* the next one, if it is due too */
+		}
 		if (pend_timer) {
 			pend_timer = false;
 			nested_interrupt(timer, 6, 69);
 		}
-		if (pend_acia)
-			nested_interrupt(acia, 6, 70);
 		if (pend_vbl) {
 			pend_vbl = false;
 			nested_interrupt(vbl, 4, 28);
 		}
+		return;
+	}
+	/* Between slices: stack an interrupt frame, as the 68000 would. The
+	 * others follow once this one is done. */
+	int ch = mfp_next();
+	if (ch >= 0 && !(pend_timer && ch < 5)) {
+		uint32_t h = mfp_handler(ch);
+		if (h && interrupt(h, 6, (int)(mfp_vector(ch) / 4))) {
+			mfp_ack(ch, true);
+			event_us = mfp_due_us(ch);
+		}
 	} else if (pend_timer) {
-		/* Between slices: stack an interrupt frame, as the 68000 would.
-		 * The VBL, at a lower level, follows once this one is done. */
 		if (interrupt(timer, 6, 69))
 			pend_timer = false;
-	} else if (pend_acia) {
-		interrupt(acia, 6, 70);
 	} else if (pend_vbl && interrupt(vbl, 4, 28)) {
 		pend_vbl = false;
+	}
+}
+
+void machine_sleep_us(uint64_t us)
+{
+	uint64_t end = machine_now_us() + us;
+	for (;;) {
+		uint64_t now = machine_now_us();
+		if (now >= end || !M.running)
+			return;
+		uint64_t step = end - now;
+		if (wants_ticks() || machine_ikbd_wanted()) {
+			/* a fast timer gets its interrupts 10,000 times a second */
+			uint64_t most = mfp_fast() ? 100 : 5000;
+			if (step > most)
+				step = most;
+		}
+		usleep((useconds_t)step);
+		machine_tick();
 	}
 }
 
@@ -1088,6 +1142,8 @@ int machine_wait_slice(int timeout_ms)
 	int until = next_tick > now ? (int)(next_tick - now) : 0;
 	if (until > 20)
 		until = 20;
+	if (mfp_fast() && until > 1)
+		until = 1;                  /* a timer for sampled sound */
 	return timeout_ms < 0 || until < timeout_ms ? until : timeout_ms;
 }
 
@@ -1193,7 +1249,8 @@ int machine_run_program(uint32_t bp)
 	M.last_os_ms = now_ms();
 	while (M.running) {
 		update_clocks();
-		m68k_execute(20000);
+		/* A fast MFP timer needs the 68000 to stop for it often. */
+		m68k_execute(mfp_fast() ? 1000 : 20000);
 		machine_idle();
 	}
 	con_flush();

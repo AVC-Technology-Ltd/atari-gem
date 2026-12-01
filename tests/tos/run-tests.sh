@@ -45,6 +45,23 @@ done
 out=$( (sleep 1; printf x) | "$GEMRUN" "$WORK/TOSTEST.TOS" iorec 2>&1); code=$?
 expect "keys reach the keyboard IOREC for programs that watch it" 0 $code "$out" "IOREC key \$002D0078"
 
+# Sound, recorded and checked: samples played through the YM's volume
+# from an MFP timer, the STE's LMC1992 master volume, and DMA stereo.
+if command -v python3 >/dev/null; then
+	for m in digi quiet stereo; do
+		out=$(GEMRUN_SOUND_FILE="$WORK/$m.raw" "$GEMRUN" "$WORK/TOSTEST.TOS" $m </dev/null 2>&1; \
+			python3 -I "$HERE/soundcheck.py" $m "$WORK/$m.raw" 2>&1); code=$?
+		case $m in
+		digi) what="a timer-driven sample player makes a 1000 Hz tone"; want=" Hz" ;;
+		quiet) what="the LMC1992's master volume silences it"; want="peak" ;;
+		stereo) what="STE DMA sound plays in stereo"; want="left" ;;
+		esac
+		expect "$what" 0 $code "$out" "$want"
+	done
+else
+	echo "ok   (sound checks skipped: no python3)"
+fi
+
 out=$("$GEMRUN" "$WORK/TOSTEST.TOS" busy </dev/null 2>&1); code=$?
 case $out in *stuck*) code="$code, but called stuck" ;; esac
 expect "a program polling the hardware is not taken as stuck" 0 "$code" "$out" "still running after 9 seconds"
