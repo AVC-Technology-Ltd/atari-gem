@@ -225,7 +225,40 @@ int32_t xbios_call(void)
 			mem_w32(0x0E80, vec);
 		return 0;
 	}
-	case 11: case 13: case 26: return 0;       /* MFP interrupts */
+	case 11: return 0;                         /* unused */
+	case 13: {                                 /* Mfpint: set a channel's vector */
+		int ch = arg_w(2) & 15;
+		mfp_enable(ch, false);
+		mem_w32(mfp_vector(ch), arg_l(4));
+		return 0;
+	}
+	case 26: mfp_enable(arg_w(2) & 15, false); return 0;   /* Jdisint */
+	case 27: mfp_enable(arg_w(2) & 15, true); return 0;    /* Jenabint */
+	case 31: {                                 /* Xbtimer */
+		/* (timer 0-3 for A-D, control, data, vector): set the timer up,
+		 * its vector and its interrupt, as games do for raster lines
+		 * and music */
+		static const int chan[4] = {13, 8, 5, 4};
+		int t = arg_w(2) & 3, ctrl = arg_w(4) & 0xFF, data = arg_w(6) & 0xFF;
+		uint32_t vec = arg_l(8);
+		mfp_enable(chan[t], false);
+		uint32_t cr = t == 0 ? 0xFFFA19 : t == 1 ? 0xFFFA1B : 0xFFFA1D;
+		uint32_t dr = 0xFFFA1F + 2u * (uint32_t)t;
+		uint8_t old = mfp_read(cr, M.colour, false);
+		uint8_t stop = t == 2 ? (uint8_t)(old & 0x0F) : t == 3 ? (uint8_t)(old & 0xF0) : 0;
+		mfp_write(cr, stop);
+		mfp_write(dr, (uint8_t)data);
+		if (t == 2)
+			mfp_write(cr, (uint8_t)(stop | (ctrl & 7) << 4));
+		else if (t == 3)
+			mfp_write(cr, (uint8_t)(stop | (ctrl & 7)));
+		else
+			mfp_write(cr, (uint8_t)ctrl);
+		if (vec && vec != 0xFFFFFFFFu)
+			mem_w32(mfp_vector(chan[t]), vec);
+		mfp_enable(chan[t], true);
+		return 0;
+	}
 	case 12: return 0;                         /* Midiws */
 	case 14:                                   /* Iorec */
 		if (arg_w(2) == 1)

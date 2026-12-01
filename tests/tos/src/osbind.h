@@ -83,6 +83,13 @@
 #define Giaccess(d, r)      TRAP_WWW(14, 28, d, r)
 #define Dosound(p)          TRAP_WL(14, 32, p)
 #define Logbase()           TRAP_W(14, 3)
+#define TRAP_WWWWL(t, n, a, b, c, d) ({ register long _r __asm__("d0"); \
+	short _a = (short)(a), _b = (short)(b), _c = (short)(c); long _d = (long)(d); \
+	__asm__ volatile("move.l %5,-(%%sp)\n\tmove.w %4,-(%%sp)\n\tmove.w %3,-(%%sp)\n\t" \
+		"move.w %2,-(%%sp)\n\tmove.w %1,-(%%sp)\n\ttrap #" #t "\n\tlea 12(%%sp),%%sp" \
+		: "=r"(_r) : "i"(n), "r"(_a), "r"(_b), "r"(_c), "r"(_d) : CLOB); _r; })
+#define Xbtimer(t, c, d, v) TRAP_WWWWL(14, 31, t, c, d, v)
+#define Jdisint(n)          TRAP_WW(14, 26, n)
 #define Vsync()             TRAP_W(14, 37)
 
 #endif

@@ -145,6 +145,7 @@ void mfp_ack(int channel, bool in_service);
 bool mfp_fast(void);
 bool mfp_active(void);
 void mfp_timer_b_line(void);
+void mfp_enable(int channel, bool on);
 bool mfp_timer_b_counting(void);
 
 /* video.c: the shifter and the beam */

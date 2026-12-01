@@ -72,6 +72,8 @@ out=$("$GEMRUN" "$WORK/TOSTEST.TOS" busy </dev/null 2>&1); code=$?
 case $out in *stuck*) code="$code, but called stuck" ;; esac
 expect "a program polling the hardware is not taken as stuck" 0 "$code" "$out" "still running after 9 seconds"
 
+out=$("$GEMRUN" -R low "$WORK/TOSTEST.TOS" xbtimer </dev/null 2>&1); code=$?
+expect "Xbtimer sets up Timer B to count display lines, Jdisint stops it" 0 $code "$out" "Timer B from Xbtimer"
 out=$("$GEMRUN" -R low "$WORK/TOSTEST.TOS" linea </dev/null 2>&1); code=$?
 expect "Line-A: variables, fonts and every drawing call" 0 $code "$out" "LINE-A CHECKS PASSED"
 

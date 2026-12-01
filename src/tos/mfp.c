@@ -269,6 +269,18 @@ bool mfp_timer_b_counting(void)
 	return timers[1].mode == 8 && ier_bit(timers[1].chan, IERA);
 }
 
+/* Jenabint and Jdisint: a channel's interrupt on (enable and mask) or
+ * off (and nothing pending or in service). */
+void mfp_enable(int ch, bool on)
+{
+	set_bit(IERA, ch, on);
+	set_bit(IMRA, ch, on);
+	if (!on) {
+		set_bit(IPRA, ch, false);
+		set_bit(ISRA, ch, false);
+	}
+}
+
 /* The highest channel that may interrupt now, or -1. */
 int mfp_next(void)
 {
