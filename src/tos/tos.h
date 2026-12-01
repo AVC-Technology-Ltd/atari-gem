@@ -129,6 +129,7 @@ void dma_snd_write(uint32_t addr, uint8_t value);   /* STE DMA sound */
 uint8_t dma_snd_read(uint32_t addr);
 void psg_tick(uint64_t now_us);          /* Dosound steps, DMA frame ends */
 bool psg_dma_active(void);
+bool psg_stop(void);
 
 /* mfp.c: the 68901's interrupts and timers A, B and D */
 void mfp_reset(void);
@@ -143,6 +144,21 @@ uint64_t mfp_due_us(int channel);
 void mfp_ack(int channel, bool in_service);
 bool mfp_fast(void);
 bool mfp_active(void);
+void mfp_timer_b_line(void);
+bool mfp_timer_b_counting(void);
+
+/* video.c: the shifter and the beam */
+void video_reset(void);
+uint8_t video_read(uint32_t addr);
+void video_write(uint32_t addr, uint8_t value);
+void video_advance(void);
+int video_slice(int want);
+bool video_wait_step(uint64_t us);
+bool video_vbl_due(uint64_t us);
+uint32_t video_frames(void);
+uint32_t video_frame_us(void);
+void video_render(uint32_t *px, int stride);
+void video_dump(void);
 
 /* main.c: floppy images behind drives, for direct sector access. Errors
  * are BIOS ones (EDRVNR, -8 sector not found, -13 write protected). */

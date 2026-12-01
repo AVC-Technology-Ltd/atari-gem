@@ -252,6 +252,23 @@ void mfp_dma_frame_end(void)
 	raise_chan(15);
 }
 
+/* The shifter finished a display line: Timer B counts them in event
+ * mode, for raster effects. */
+void mfp_timer_b_line(void)
+{
+	struct timer *t = &timers[1];
+	if (t->mode == 8 && --t->count == 0) {
+		t->count = t->latch;
+		raise_chan(t->chan);
+	}
+}
+
+/* Timer B is counting lines, and its interrupt is on. */
+bool mfp_timer_b_counting(void)
+{
+	return timers[1].mode == 8 && ier_bit(timers[1].chan, IERA);
+}
+
 /* The highest channel that may interrupt now, or -1. */
 int mfp_next(void)
 {
@@ -305,5 +322,6 @@ bool mfp_fast(void)
 bool mfp_active(void)
 {
 	return mfp_fast() || (timers[0].mode == 8 && ier_bit(13, IERA)) ||
+		mfp_timer_b_counting() ||
 		ier_bit(15, IERA);
 }
