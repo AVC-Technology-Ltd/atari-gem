@@ -1035,8 +1035,51 @@ void machine_idle(void)
 	machine_exit(1);
 }
 
+/* Low memory as the OS set it up, before any program ran. */
+static uint8_t boot_low[0x1000];
+
+static bool within(uint32_t v, uint32_t lo, uint32_t hi)
+{
+	return v >= lo && v < hi;
+}
+
+void machine_unhook(uint32_t lo, uint32_t hi)
+{
+	/* Exception vectors, etv_timer/critic/term, and the keyboard vectors. */
+	static const uint32_t ranges[][2] = {{0x008, 0x400}, {0x400, 0x40C}, {0xE70, 0xE94}};
+	for (size_t r = 0; r < sizeof(ranges) / sizeof(ranges[0]); r++)
+		for (uint32_t a = ranges[r][0]; a < ranges[r][1]; a += 4) {
+			uint32_t v = mem_r32(a);
+			if (within(v, lo, hi)) {
+				uint32_t was = (uint32_t)boot_low[a] << 24 | (uint32_t)boot_low[a + 1] << 16 |
+					(uint32_t)boot_low[a + 2] << 8 | boot_low[a + 3];
+				if (M.trace)
+					tos_log("vector at $%03X pointed into the ended program; put back", a);
+				mem_w32(a, was);
+			}
+		}
+	/* The VBL queue, and a queue the program moved into its own memory. */
+	if (within(mem_r32(0x456), lo, hi)) {
+		mem_w16(0x454, 8);
+		mem_w32(0x456, VBL_QUEUE);
+	}
+	int n = (int16_t)mem_r16(0x454);
+	uint32_t q = mem_r32(0x456);
+	if (n > 64)
+		n = 64;
+	for (int i = 0; i < n; i++) {
+		uint32_t a = q + 4u * (uint32_t)i;
+		if (a + 3 < M.ram_size && within(mem_r32(a), lo, hi)) {
+			if (M.trace)
+				tos_log("VBL queue slot %d pointed into the ended program; cleared", i);
+			mem_w32(a, 0);
+		}
+	}
+}
+
 int machine_run_program(uint32_t bp)
 {
+	memcpy(boot_low, M.ram, sizeof(boot_low));
 	gemdos_start(bp);
 	start_program(bp, SSP_TOP);
 	M.running = true;

@@ -665,6 +665,7 @@ static int32_t terminate(int32_t code, bool keep)
 		tos_log("process $%06X ends with %d", bp, code);
 	close_files_of(bp);
 	if (!keep) {
+		machine_unhook(bp, mem_r32(bp + BP_HITPA));
 		mem_free_owner(bp);
 		mem_free_block(bp);
 	}

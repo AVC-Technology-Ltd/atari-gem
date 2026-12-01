@@ -139,6 +139,10 @@ bool machine_mouse_packet(uint8_t header, int dx, int dy);
  * vertical blank (its $70 handler and the VBL queue). Inside a TOS call
  * that waits, the handlers run there and then. */
 void machine_tick(void);
+/* A program in [lo, hi) has ended: put back vectors, etv_ routines and
+ * VBL queue slots that still point into its memory, so nothing calls into
+ * what is now free memory (TOS leaves them; MiNT does not). */
+void machine_unhook(uint32_t lo, uint32_t hi);
 /* How long a TOS wait of `timeout_ms` (-1: forever) may block before it
  * must call machine_tick. */
 int machine_wait_slice(int timeout_ms);
