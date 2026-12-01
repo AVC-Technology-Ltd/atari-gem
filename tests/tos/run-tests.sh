@@ -49,6 +49,10 @@ expect "-R low: a colour monitor in low res" 0 $code "$out" "Getrez 0, sshiftmd 
 out=$("$GEMRUN" -R medium "$WORK/TOSTEST.TOS" rez </dev/null 2>&1); code=$?
 expect "-R medium" 0 $code "$out" "Getrez 1, sshiftmd 1, colour monitor, 640x200 in 2 planes"
 
+out=$( (sleep 1; printf x; sleep 1; printf z) | "$GEMRUN" "$WORK/TOSTEST.TOS" ikbd 2>&1); code=$?
+expect "keys reach a program's own ikbdsys as IKBD bytes" 0 $code "$out" "ikbdsys got \$2D \$AD"
+expect "and a program polling the keyboard ACIA" 0 $code "$out" "polling got \$2C \$AC"
+
 out=$( (sleep 1; printf x) | "$GEMRUN" "$WORK/TOSTEST.TOS" timer 2>&1); code=$?
 expect "timer and VBL routines run while waiting for a key" 0 $code "$out" "ticks while waiting"
 

@@ -252,6 +252,69 @@ static int rez_report(void)
 	return 0;
 }
 
+/* The keyboard as games read it: bytes from the IKBD through the ACIA. */
+volatile unsigned char got[8];
+volatile short ngot;
+long old_ikbdsys;
+static void my_ikbdsys(void)
+{
+	unsigned char b = *(volatile unsigned char *)0xFFFC02;
+	if (ngot < 8)
+		got[ngot++] = b;
+}
+
+static long ikbdsys_on(void)
+{
+	long *kv = (long *)Kbdvbase();
+	old_ikbdsys = kv[8];
+	kv[8] = (long)my_ikbdsys;
+	return 0;
+}
+
+static long ikbdsys_off(void)
+{
+	((long *)Kbdvbase())[8] = old_ikbdsys;
+	return 0;
+}
+
+/* With the ACIA's interrupt off in the MFP, poll the ACIA. */
+static long acia_poll(void)
+{
+	volatile unsigned char *ierb = (volatile unsigned char *)0xFFFA09;
+	unsigned char was = *ierb;
+	*ierb = was & ~0x40;
+	(void)*(volatile unsigned char *)0xFFFC02;     /* say we read it */
+	for (long i = 0; i < 3000000 && ngot < 2; i++)
+		if (*(volatile unsigned char *)0xFFFC00 & 1)
+			got[ngot++] = *(volatile unsigned char *)0xFFFC02;
+	*ierb = was;
+	return 0;
+}
+
+static void put_got(const char *how)
+{
+	puts_(how);
+	for (short i = 0; i < ngot; i++) {
+		puts_(" $");
+		put_hex(got[i], 2);
+	}
+	puts_("\r\n");
+}
+
+/* "ikbd": read a key through ikbdsys, then one by polling the ACIA. */
+static int ikbd_test(void)
+{
+	Supexec(ikbdsys_on);
+	for (int i = 0; i < 300 && ngot < 2; i++)
+		Vsync();
+	Supexec(ikbdsys_off);
+	put_got("ikbdsys got");
+	ngot = 0;
+	Supexec(acia_poll);
+	put_got("polling got");
+	return 0;
+}
+
 static int child(void)
 {
 	Supexec(hooks_on);      /* and ends without taking them off */
@@ -264,6 +327,8 @@ int main(void)
 	char *cmd = _basepage + 0x80;
 	if (cmd[0] >= 5 && streq(cmd + 1, "child"))
 		return child();
+	if (cmd[0] >= 4 && streq(cmd + 1, "ikbd"))
+		return ikbd_test();
 	if (cmd[0] >= 3 && streq(cmd + 1, "rez"))
 		return rez_report();
 	if (cmd[0] >= 5 && streq(cmd + 1, "timer"))

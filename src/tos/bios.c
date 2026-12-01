@@ -21,7 +21,6 @@
 #define IOREC_AREA   0x0E40u   /* 2 x 14-byte IOREC */
 #define KEYTBL       0x0E60u   /* 3 pointers */
 #define KEYTBL_DATA  0x0F00u   /* 3 x 128 bytes */
-#define KBDVECS      0x0E70u   /* 9 vectors + ikbd state */
 
 static const char unshift[128] =
 	"\0\0331234567890-=\b\tqwertyuiop[]\r\0asdfghjkl;'`\0\\zxcvbnm,./\0\0\0 ";
@@ -45,9 +44,6 @@ static void tables_init(void)
 	mem_w32(KEYTBL, KEYTBL_DATA);
 	mem_w32(KEYTBL + 4, KEYTBL_DATA + 128);
 	mem_w32(KEYTBL + 8, KEYTBL_DATA + 256);
-	/* Keyboard/MIDI vectors all point at an RTS in the fake ROM. */
-	for (int i = 0; i < 9; i++)
-		mem_w32(KBDVECS + 4u * (uint32_t)i, RTS_ADDR);
 	/* IOREC: buffer pointer, size, head, tail, low and high water. */
 	for (int i = 0; i < 2; i++) {
 		uint32_t r = IOREC_AREA + 14u * (uint32_t)i;
