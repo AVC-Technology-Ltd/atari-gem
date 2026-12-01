@@ -179,13 +179,10 @@ void desktop_redraw(struct server *s)
 	if (!ui_canvas_begin(&c, a.width, a.height))
 		return;
 	cairo_t *cr = c.cr;
-	/* a gentle vertical fade keeps a flat colour from looking dead */
-	cairo_pattern_t *pat = cairo_pattern_create_linear(0, 0, 0, a.height);
-	cairo_pattern_add_color_stop_rgb(pat, 0, dc.r * 1.06, dc.g * 1.06, dc.b * 1.06);
-	cairo_pattern_add_color_stop_rgb(pat, 1, dc.r * 0.86, dc.g * 0.86, dc.b * 0.86);
-	cairo_set_source(cr, pat);
-	cairo_paint(cr);
-	cairo_pattern_destroy(pat);
+	/* GEM's half-tone desktop: a fine checker of the colour and a
+	 * slightly deeper shade of it */
+	ui_dither(cr, 0, 0, a.width, a.height, dc,
+		(struct rgb){dc.r * 0.84, dc.g * 0.84, dc.b * 0.84});
 
 	for (int i = 0; i < s->n_desk; i++) {
 		struct desk_item *it = &s->desk[i];

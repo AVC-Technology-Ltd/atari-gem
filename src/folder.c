@@ -25,7 +25,8 @@
 
 #include "server.h"
 
-#define SCROLLBAR_W 12
+#define SCROLLBAR_W 18
+#define ARROW_H 18      /* the scroll bar's arrow boxes */
 #define PAD 8
 
 static struct server *srv(struct gwin *w) { return w->server; }
@@ -53,6 +54,14 @@ static int content_height(struct gwin *w)
 static int view_height(struct gwin *w)
 {
 	return w->h - INFO_H;
+}
+
+/* The slider's track: between the two arrow boxes. */
+static void scroll_track(struct gwin *w, int *y, int *h)
+{
+	int bottom = w->maximized ? w->h : w->h - SIZEBOX;
+	*y = INFO_H + ARROW_H;
+	*h = bottom - ARROW_H - *y;
 }
 
 static void clamp_scroll(struct gwin *w)
@@ -214,49 +223,56 @@ void folder_redraw(struct gwin *w)
 			snprintf(info, sizeof(info), "%d item%s, %s   ·   %s", f->list.n,
 				f->list.n == 1 ? "" : "s", size, pretty);
 	}
-	ui_text_ellipsized(cr, info, 8, 4, w->w - 16, 12, false, theme.muted);
+	ui_text_ellipsized(cr, info, 8, 4, w->w - 16, 12, false,
+		w->active ? theme.ink : theme.muted);
 	ui_set(cr, w->active ? theme.ink : theme.muted);
 	cairo_rectangle(cr, 0, INFO_H - 1, w->w, 1);
 	cairo_fill(cr);
 
-	/* scroll bar: a slim track and thumb */
+	/* scroll bar, as in GEM: arrow boxes at each end and a slider in a
+	 * half-tone track */
 	int sx = w->w - SCROLLBAR_W;
+	int bottom = w->maximized ? w->h : w->h - SIZEBOX;
+	int track_y, track_h;
+	scroll_track(w, &track_y, &track_h);
+	ui_dither(cr, sx, INFO_H, SCROLLBAR_W, bottom - INFO_H, theme.face, theme.light);
 	ui_set(cr, w->active ? theme.ink : theme.muted);
-	cairo_rectangle(cr, sx, INFO_H, 1, w->h - INFO_H);
+	cairo_rectangle(cr, sx, INFO_H, 1, bottom - INFO_H);
 	cairo_fill(cr);
-	int track_y = INFO_H + 2, track_h = w->h - INFO_H - SIZEBOX - 4;
+	struct rgb arrow = w->active ? theme.ink : theme.muted;
+	if (track_h >= 0) {
+		ui_bevel(cr, sx, INFO_H - 1, SCROLLBAR_W, ARROW_H + 1, false);
+		ui_arrow(cr, sx + SCROLLBAR_W / 2.0, INFO_H + ARROW_H / 2.0, 0, arrow);
+		ui_bevel(cr, sx, bottom - ARROW_H, SCROLLBAR_W, ARROW_H, false);
+		ui_arrow(cr, sx + SCROLLBAR_W / 2.0, bottom - ARROW_H / 2.0, 1, arrow);
+	}
 	int ch = content_height(w), vh = view_height(w);
-	if (ch > vh && track_h > 20) {
-		int th = track_h * vh / ch;
-		if (th < 24)
-			th = 24;
-		int ty = track_y + (track_h - th) * f->scroll / (ch - vh);
-		cairo_new_sub_path(cr);
-		double r = 3, x = sx + 3, ww = SCROLLBAR_W - 5;
-		cairo_arc(cr, x + ww - r, ty + r, r, -1.5708, 0);
-		cairo_arc(cr, x + ww - r, ty + th - r, r, 0, 1.5708);
-		cairo_arc(cr, x + r, ty + th - r, r, 1.5708, 3.1416);
-		cairo_arc(cr, x + r, ty + r, r, 3.1416, 4.7124);
-		cairo_close_path(cr);
-		ui_set(cr, w->active ? theme.ink : theme.muted);
-		cairo_fill(cr);
+	if (w->active && track_h > 8) {
+		int th = track_h, ty = track_y;
+		if (ch > vh) {
+			th = track_h * vh / ch;
+			if (th < 16)
+				th = 16;
+			ty = track_y + (track_h - th) * f->scroll / (ch - vh);
+		}
+		ui_bevel(cr, sx, ty, SCROLLBAR_W, th, false);
 	}
 
 	/* size box */
 	if (!w->maximized) {
 		int bx = w->w - SIZEBOX, by = w->h - SIZEBOX;
-		ui_set(cr, theme.paper);
-		cairo_rectangle(cr, bx, by, SIZEBOX, SIZEBOX);
-		cairo_fill(cr);
-		ui_set(cr, w->active ? theme.ink : theme.muted);
-		cairo_set_line_width(cr, 1);
-		cairo_rectangle(cr, bx + 0.5, by + 0.5, SIZEBOX - 1, SIZEBOX);
-		cairo_stroke(cr);
-		for (int i = 0; i < 3; i++) {
-			cairo_move_to(cr, bx + 4 + i * 3, by + SIZEBOX - 2);
-			cairo_line_to(cr, bx + SIZEBOX - 2, by + 4 + i * 3);
+		ui_bevel(cr, bx, by, SIZEBOX, SIZEBOX, false);
+		if (w->active) {
+			ui_set(cr, theme.ink);
+			cairo_set_line_width(cr, 1);
+			cairo_rectangle(cr, bx + 5.5, by + 5.5, 8, 8);
+			cairo_stroke(cr);
+			cairo_rectangle(cr, bx + 3.5, by + 3.5, 5, 5);
+			ui_set(cr, theme.face);
+			cairo_fill_preserve(cr);
+			ui_set(cr, theme.ink);
+			cairo_stroke(cr);
 		}
-		cairo_stroke(cr);
 	}
 	ui_canvas_end(&c, w->body);
 }
@@ -732,15 +748,27 @@ void folder_button(struct gwin *w, double lx, double ly, bool pressed,
 	struct server *s = srv(w);
 	if (!pressed)
 		return;
-	/* click in the scroll bar track pages up or down */
-	if (lx >= w->w - SCROLLBAR_W && ly >= INFO_H && ly < w->h - SIZEBOX) {
+	/* the scroll bar: the arrow boxes step a row, a click in the track
+	 * pages up or down */
+	int bottom = w->maximized ? w->h : w->h - SIZEBOX;
+	if (lx >= w->w - SCROLLBAR_W && ly >= INFO_H && ly < bottom) {
 		int vh = view_height(w);
 		int ch = content_height(w);
+		int track_y, track_h;
+		scroll_track(w, &track_y, &track_h);
+		int step = is_text_view(w) ? ROW_H : CELL_H / 2;
 		if (ch > vh) {
-			int track_h = w->h - INFO_H - SIZEBOX - 4;
-			int thumb_y = INFO_H + 2 + (track_h - track_h * vh / ch) * f->scroll /
-				(ch - vh);
-			f->scroll += ly < thumb_y ? -vh + 20 : vh - 20;
+			if (ly < track_y) {
+				f->scroll -= step;
+			} else if (ly >= track_y + track_h) {
+				f->scroll += step;
+			} else {
+				int th = track_h * vh / ch;
+				if (th < 16)
+					th = 16;
+				int thumb_y = track_y + (track_h - th) * f->scroll / (ch - vh);
+				f->scroll += ly < thumb_y ? -vh + 20 : vh - 20;
+			}
 			folder_redraw(w);
 		}
 		return;
