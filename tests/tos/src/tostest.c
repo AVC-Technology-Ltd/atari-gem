@@ -315,6 +315,17 @@ static int ikbd_test(void)
 	return 0;
 }
 
+/* "busy": 9 seconds polling the keyboard ACIA, no TOS calls, as games
+ * wait for a key. Must not be stopped as stuck. */
+static long busy_poll(void)
+{
+	volatile unsigned long *hz = (volatile unsigned long *)0x4BA;
+	unsigned long end = *hz + 9 * 200;
+	while (*hz < end)
+		(void)*(volatile unsigned char *)0xFFFC00;
+	return 0;
+}
+
 static int child(void)
 {
 	Supexec(hooks_on);      /* and ends without taking them off */
@@ -329,6 +340,11 @@ int main(void)
 		return child();
 	if (cmd[0] >= 4 && streq(cmd + 1, "ikbd"))
 		return ikbd_test();
+	if (cmd[0] >= 4 && streq(cmd + 1, "busy")) {
+		Supexec(busy_poll);
+		puts_("still running after 9 seconds\r\n");
+		return 0;
+	}
 	if (cmd[0] >= 3 && streq(cmd + 1, "rez"))
 		return rez_report();
 	if (cmd[0] >= 5 && streq(cmd + 1, "timer"))

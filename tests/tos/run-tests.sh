@@ -42,6 +42,10 @@ for cpu in 68000 68030; do
 	expect "GEMDOS/BIOS/XBIOS checks on a $cpu" 0 $code "$out" "ALL CHECKS PASSED"
 done
 
+out=$("$GEMRUN" "$WORK/TOSTEST.TOS" busy </dev/null 2>&1); code=$?
+case $out in *stuck*) code="$code, but called stuck" ;; esac
+expect "a program polling the hardware is not taken as stuck" 0 "$code" "$out" "still running after 9 seconds"
+
 out=$("$GEMRUN" "$WORK/TOSTEST.TOS" rez </dev/null 2>&1); code=$?
 expect "a mono monitor by default" 0 $code "$out" "Getrez 2, sshiftmd 2, mono monitor, 640x400 in 1 planes"
 out=$("$GEMRUN" -R low "$WORK/TOSTEST.TOS" rez </dev/null 2>&1); code=$?
