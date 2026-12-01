@@ -36,6 +36,9 @@
 #define TIMERC_ROUTINE   (ROM_BASE + 0x440u) /* $114: calls etv_timer */
 #define VBL_ROUTINE      (ROM_BASE + 0x480u) /* $70: runs the VBL queue */
 #define CRITIC_ROUTINE   (ROM_BASE + 0x4C0u) /* etv_critic: returns the error */
+#define ACIA_ROUTINE     (ROM_BASE + 0x500u) /* $118: the keyboard ACIA */
+#define IKBDSYS_ROUTINE  (ROM_BASE + 0x540u) /* Kbdvbase's ikbdsys */
+#define KBDVECS          0x0E70u          /* Kbdvbase: 9 vectors */
 
 /* Stubs in the fake ROM, 4 bytes each: ILLEGAL, RTE. */
 enum stub {
@@ -146,6 +149,11 @@ void machine_tick(void);
  * VBL queue slots that still point into its memory, so nothing calls into
  * what is now free memory (TOS leaves them; MiNT does not). */
 void machine_unhook(uint32_t lo, uint32_t hi);
+/* A key went down or up (an ST scancode). Programs that read the keyboard
+ * themselves, through $FFFC02, the $118 interrupt or Kbdvbase's ikbdsys,
+ * get it as the IKBD would send it; Bconin gets keys as before. */
+void machine_ikbd_key(uint8_t scan, bool down);
+bool machine_ikbd_wanted(void);
 /* How long a TOS wait of `timeout_ms` (-1: forever) may block before it
  * must call machine_tick. */
 int machine_wait_slice(int timeout_ms);

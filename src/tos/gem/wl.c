@@ -1035,6 +1035,7 @@ static void kb_key(void *d, struct wl_keyboard *k, uint32_t serial, uint32_t tim
 	uint32_t key, uint32_t state)
 {
 	(void)d; (void)k; (void)serial; (void)time;
+	machine_ikbd_key(st_scancode(key), state == WL_KEYBOARD_KEY_STATE_PRESSED);
 	if (state != WL_KEYBOARD_KEY_STATE_PRESSED) {
 		if (key == repeat_key)
 			repeat_key = 0;

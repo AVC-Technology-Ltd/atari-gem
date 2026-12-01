@@ -67,6 +67,46 @@ uint8_t *mem_ptr(uint32_t a, uint32_t len)
 	return NULL;
 }
 
+/* The keyboard ACIA: bytes from the IKBD wait here until read at
+ * $FFFC02. Only filled while the program reads the keyboard itself. */
+static uint8_t acia_q[64];
+static int acia_head, acia_n;
+static uint8_t acia_last;
+static bool acia_polled;     /* the program has read $FFFC02 */
+
+/* The MFP's interrupt enable and mask registers, as last written. */
+static uint8_t mfp_reg[0x30];
+
+static bool mfp_acia_on(void)
+{
+	return (mfp_reg[0x09] & mfp_reg[0x15] & 0x40) != 0;   /* IERB, IMRB bit 6 */
+}
+
+bool machine_ikbd_wanted(void)
+{
+	return acia_polled || mem_r32(0x118) != ACIA_ROUTINE ||
+		mem_r32(KBDVECS + 32) != IKBDSYS_ROUTINE;
+}
+
+void machine_ikbd_key(uint8_t scan, bool down)
+{
+	if (!scan || scan >= 0x80 || !M.running || !machine_ikbd_wanted() ||
+			acia_n == (int)sizeof(acia_q))
+		return;
+	acia_q[(acia_head + acia_n++) % (int)sizeof(acia_q)] = down ? scan : (uint8_t)(scan | 0x80);
+}
+
+static uint8_t acia_read(void)
+{
+	acia_polled = true;
+	if (acia_n) {
+		acia_last = acia_q[acia_head];
+		acia_head = (acia_head + 1) % (int)sizeof(acia_q);
+		acia_n--;
+	}
+	return acia_last;
+}
+
 /* Hardware registers. Most read as zero, but a few that programs poll in
  * a loop must move, or the program would wait for ever. */
 static uint8_t io_r8(uint32_t a)
@@ -74,8 +114,17 @@ static uint8_t io_r8(uint32_t a)
 	M.last_io = a;
 	uint64_t us = (now_ms() - M.start_ms) * 1000;
 	switch (a) {
-	case 0xFFFC00: case 0xFFFC04:
-		return 0x02;   /* keyboard and MIDI ACIAs: ready to send, no data */
+	case 0xFFFC00:
+		/* keyboard ACIA: ready to send; a byte waiting sets RDRF and IRQ */
+		return acia_n ? 0x83 : 0x02;
+	case 0xFFFC02:
+		return acia_read();
+	case 0xFFFC04:
+		return 0x02;   /* MIDI ACIA: ready to send, no data */
+	case 0xFFFA03: case 0xFFFA05: case 0xFFFA07: case 0xFFFA09: case 0xFFFA0B:
+	case 0xFFFA0D: case 0xFFFA0F: case 0xFFFA11: case 0xFFFA13: case 0xFFFA15:
+	case 0xFFFA17:
+		return mfp_reg[a - 0xFFFA00];   /* MFP edge, enable, pending, ... */
 	case 0xFFFA01:
 		/* MFP GPIP: bit 7 clear for a mono monitor; disk done, no key */
 		return M.colour ? 0x90 : 0x10;
@@ -154,6 +203,10 @@ void mem_w8(uint32_t a, uint8_t v)
 		uint16_t *c = &M.palette[(a - 0xFF8240) / 2];
 		*c = a & 1 ? (uint16_t)((*c & 0xFF00) | v) : (uint16_t)((*c & 0xFF) | v << 8);
 		M.screen_dirty = true;
+		return;
+	}
+	if (a >= 0xFFFA03 && a <= 0xFFFA17 && (a & 1)) {
+		mfp_reg[a - 0xFFFA00] = v;
 		return;
 	}
 	if (a == 0xFF8260) {
@@ -377,6 +430,26 @@ static void build_rom(void)
 	for (size_t i = 0; i < sizeof(vbl) / sizeof(vbl[0]); i++)
 		rom_w16(VBL_ROUTINE + 2u * (uint32_t)i, vbl[i]);
 
+	/* The keyboard ACIA's interrupt at $118: while a byte waits, hand it
+	 * to ikbdsys; then end the interrupt in the MFP. */
+	static const uint16_t acia[] = {
+		0x48E7, 0xFFFE,                      /*  0 movem.l d0-a6,-(sp) */
+		0x0838, 0x0000, 0xFC00,              /*  4 loop: btst #0,$fffc00.w */
+		0x6708,                              /* 10 beq.s done */
+		0x2078, KBDVECS + 32,                /* 12 movea.l ikbdsys.w,a0 */
+		0x4E90,                              /* 16 jsr (a0) */
+		0x60F0,                              /* 18 bra.s loop */
+		0x08B8, 0x0006, 0xFA11,              /* 20 done: bclr #6,$fffa11.w */
+		0x4CDF, 0x7FFF,                      /* 26 movem.l (sp)+,d0-a6 */
+		0x4E73,                              /* 30 rte */
+	};
+	for (size_t i = 0; i < sizeof(acia) / sizeof(acia[0]); i++)
+		rom_w16(ACIA_ROUTINE + 2u * (uint32_t)i, acia[i]);
+	/* ikbdsys: take the byte. Bconin gets keys its own way. */
+	rom_w16(IKBDSYS_ROUTINE, 0x1038);        /* move.b $fffc02.w,d0 */
+	rom_w16(IKBDSYS_ROUTINE + 2, 0xFC02);
+	rom_w16(IKBDSYS_ROUTINE + 4, 0x4E75);    /* rts */
+
 	/* etv_critic: give the error code back, so the call fails. */
 	static const uint16_t critic[] = {
 		0x302F, 0x0004,                      /* move.w 4(sp),d0 */
@@ -425,6 +498,19 @@ static void build_low_memory(void)
 	mem_w32(4u * 46, STUB_ADDR(STUB_XBIOS));
 	mem_w32(0x70, VBL_ROUTINE);
 	mem_w32(0x114, TIMERC_ROUTINE);
+	mem_w32(0x118, ACIA_ROUTINE);
+	/* Kbdvbase: the keyboard/MIDI vectors point at an RTS in the fake ROM,
+	 * but for ikbdsys, which takes a byte from the keyboard ACIA. */
+	for (int i = 0; i < 8; i++)
+		mem_w32(KBDVECS + 4u * (uint32_t)i, RTS_ADDR);
+	mem_w32(KBDVECS + 32, IKBDSYS_ROUTINE);
+	/* MFP: TOS leaves the timers and the ACIA's interrupt on. */
+	memset(mfp_reg, 0, sizeof(mfp_reg));
+	mfp_reg[0x07] = mfp_reg[0x13] = 0x1E;     /* IERA, IMRA */
+	mfp_reg[0x09] = mfp_reg[0x15] = 0x64;     /* IERB, IMRB */
+	mfp_reg[0x17] = 0x48;                     /* VR: vectors at $100, software EOI */
+	acia_n = acia_head = 0;
+	acia_polled = false;
 
 	/* System variables */
 	mem_w32(0x400, RTS_ADDR);       /* etv_timer */
@@ -837,7 +923,7 @@ static void nested_interrupt(uint32_t handler, int level, int vector)
 	sp -= 2; mem_w16(sp, (uint16_t)sr);
 	m68k_set_reg(M68K_REG_SR, (sr & ~0x8700u) | (uint32_t)level << 8);
 	m68k_set_reg(M68K_REG_A7, sp);
-	nested_run(handler, vector == 28 ? "the vertical blank handler" : "the timer handler");
+	nested_run(handler, vector == 28 ? "the vertical blank handler" : vector == 70 ? "the keyboard handler" : "the timer handler");
 	nested_restore(&n);
 }
 
@@ -957,7 +1043,9 @@ void machine_tick(void)
 		if (wants_ticks())
 			pend_timer = pend_vbl = true;
 	}
-	if (!M.running || (!pend_timer && !pend_vbl))
+	uint32_t acia = mem_r32(0x118);
+	bool pend_acia = acia_n && mfp_acia_on() && live_vector(acia);
+	if (!M.running || (!pend_timer && !pend_vbl && !pend_acia))
 		return;
 	uint32_t timer = mem_r32(0x114), vbl = mem_r32(0x70);
 	if (!live_vector(timer))
@@ -970,6 +1058,8 @@ void machine_tick(void)
 			pend_timer = false;
 			nested_interrupt(timer, 6, 69);
 		}
+		if (pend_acia)
+			nested_interrupt(acia, 6, 70);
 		if (pend_vbl) {
 			pend_vbl = false;
 			nested_interrupt(vbl, 4, 28);
@@ -979,14 +1069,16 @@ void machine_tick(void)
 		 * The VBL, at a lower level, follows once this one is done. */
 		if (interrupt(timer, 6, 69))
 			pend_timer = false;
-	} else if (interrupt(vbl, 4, 28)) {
+	} else if (pend_acia) {
+		interrupt(acia, 6, 70);
+	} else if (pend_vbl && interrupt(vbl, 4, 28)) {
 		pend_vbl = false;
 	}
 }
 
 int machine_wait_slice(int timeout_ms)
 {
-	if (!M.running || !wants_ticks())
+	if (!M.running || (!wants_ticks() && !machine_ikbd_wanted()))
 		return timeout_ms;
 	uint64_t now = now_ms();
 	int until = next_tick > now ? (int)(next_tick - now) : 0;
@@ -1002,8 +1094,10 @@ static uint64_t stuck_after = 8000;
 void machine_idle(void)
 {
 	static uint64_t last;
-	if (!M.in_os)
+	if (!M.in_os) {
+		con_poll_keys();
 		machine_tick();
+	}
 	uint64_t now = now_ms();
 	if (now - last < 20)
 		return;

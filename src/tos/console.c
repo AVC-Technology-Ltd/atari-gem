@@ -252,6 +252,16 @@ static int read_byte(int timeout_ms)
 }
 
 /* Read one host key, turning ANSI escape sequences into ST keys. */
+/* A key from the terminal: for Bconin, and as a press and a release for
+ * programs that read the keyboard themselves. */
+static void push(uint32_t k)
+{
+	pending[npending++] = k;
+	uint8_t scan = (uint8_t)(k >> 16);
+	machine_ikbd_key(scan, true);
+	machine_ikbd_key(scan, false);
+}
+
 static bool fetch_key(int timeout_ms)
 {
 	int c = read_byte(timeout_ms);
@@ -264,7 +274,7 @@ static bool fetch_key(int timeout_ms)
 			tos_log("input ended; stopping the program");
 			machine_exit(0);
 		}
-		pending[npending++] = key('\r');
+		pending[npending++] = key('\r');   /* not typed: no IKBD bytes */
 		return true;
 	}
 	if (c == '\n')
@@ -274,7 +284,7 @@ static bool fetch_key(int timeout_ms)
 	if (c == 27 && in_tty) {
 		int c1 = read_byte(30);
 		if (c1 < 0) {
-			pending[npending++] = key(27);
+			push(key(27));
 			return true;
 		}
 		int c2 = read_byte(30);
@@ -301,18 +311,27 @@ static bool fetch_key(int timeout_ms)
 			}
 		}
 		if (k) {
-			pending[npending++] = k;
+			push(k);
 			return true;
 		}
-		pending[npending++] = key(27);
+		push(key(27));
 		if (c1 >= 0 && npending < 16)
-			pending[npending++] = key((uint8_t)c1);
+			push(key((uint8_t)c1));
 		if (c2 >= 0 && npending < 16)
-			pending[npending++] = key((uint8_t)c2);
+			push(key((uint8_t)c2));
 		return true;
 	}
-	pending[npending++] = key((uint8_t)c);
+	push(key((uint8_t)c));
 	return true;
+}
+
+/* Between slices: a program reading the keyboard itself never calls
+ * Bconin, so take what the terminal typed for it. */
+void con_poll_keys(void)
+{
+	if ((!screen_window_mode || in_tty) && !eof_count && npending < 12 &&
+			machine_ikbd_wanted())
+		fetch_key(0);
 }
 
 bool con_in_ready(void)

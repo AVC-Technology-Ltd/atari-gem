@@ -92,7 +92,8 @@ void host_dos_time(time_t t, uint16_t *time_out, uint16_t *date_out);
 extern const char *const atari_utf8[128];
 void console_init(void);
 void console_restore(void);
-void console_restore_now(void);   /* async-signal-safe: the terminal only */
+void console_restore_now(void);
+void con_poll_keys(void);   /* async-signal-safe: the terminal only */
 void con_out(uint8_t c);           /* through the VT52 emulation */
 void con_write(const uint8_t *p, uint32_t n);
 bool con_in_ready(void);
