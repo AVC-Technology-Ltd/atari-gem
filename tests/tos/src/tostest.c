@@ -674,6 +674,35 @@ static int scroll_test(void)
 	return 0;
 }
 
+/* "xbtimer": Timer B set up through XBIOS, counting display lines. */
+volatile long tb_count;
+extern void tb_count_isr(void);
+__asm__(
+	"	.text\n"
+	"	.globl tb_count_isr\n"
+	"tb_count_isr:\n"
+	"	addq.l #1,tb_count\n"
+	"	bclr #0,0xfffffa0f.l\n"
+	"	rte\n");
+
+static int xbtimer_test(void)
+{
+	Xbtimer(1, 8, 4, tb_count_isr);   /* every 4th line */
+	for (int i = 0; i < 20; i++)
+		Vsync();
+	long n = tb_count;
+	Jdisint(8);
+	for (int i = 0; i < 5; i++)
+		Vsync();
+	long after = tb_count - n;
+	puts_("Timer B from Xbtimer: ");
+	put_dec(n);
+	puts_(" interrupts in 20 frames, ");
+	put_dec(after);
+	puts_(" after Jdisint\r\n");
+	return n >= 15 * 50 && n <= 25 * 50 && after == 0 ? 0 : 1;
+}
+
 /* ---- Line-A ---- */
 
 char *la;
@@ -868,6 +897,8 @@ int main(void)
 		puts_("still running after 9 seconds\r\n");
 		return 0;
 	}
+	if (cmd[0] >= 7 && streq(cmd + 1, "xbtimer"))
+		return xbtimer_test();
 	if (cmd[0] >= 5 && streq(cmd + 1, "linea"))
 		return linea_test();
 	if (cmd[0] >= 6 && streq(cmd + 1, "raster"))
